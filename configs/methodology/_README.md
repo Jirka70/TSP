@@ -139,7 +139,8 @@ Use `check` instead of `when` when the logic is too complex for the condition DS
 
 1. Write a function `(ctx: CheckContext) -> list[Finding]` in a module of
    `src/validation/methodology/checks/` (`static_checks.py`, `preprocessing_checks.py`,
-   `training_run_checks.py`, `runtime_checks.py`; a new module must be imported in `checks/__init__.py`)
+   `training_run_checks.py`, `runtime_checks.py`, `runtime_preprocessing_checks.py`; a new module must be
+   imported in `checks/__init__.py`)
    and register it with `@methodology_check("<name>")`
    (runtime checks: `@methodology_check("<name>", checkpoint=RuntimeCheckpoint.<CHECKPOINT>)`).
 2. Reference it from a rule with `check: <name>` and optional `params: {...}`.
@@ -240,6 +241,16 @@ are not possible yet.
 | `PROT-102` | `before_split` | `enough_groups_in_data` | fewer subjects (cross-subject) or fewer sessions of a subject (cross-session) in the loaded data than the protocol needs |
 | `PROT-101` | `before_augmentation` | `groups_disjoint_for_protocol` | a subject (cross-subject), subject+session (cross-session) or dataset (cross-dataset) in both training data (train + validation) and test data, per split or per fold; within-session / within-subject are not checked |
 | `EVAL-101` | `before_evaluation` | `single_class_test_data` | test data (or a fold's test data) with only one class; unlabelled experiment data are skipped |
+| `PRE-101` | `before_split` | `consistent_signal_layout` | recordings differ in channel names / order, sampling frequency or epoch length |
+| `PRE-102` | `before_split` | `epoch_cleaning_drop_rate` | cleaning (annotations, AutoReject) dropped more than `max_dropped_ratio` of a recording's epochs (MNE drop log; `IGNORED` / `NO_DATA` do not count); at most `warn` |
+| `PRE-103` | `before_split` | `covariance_from_short_epochs` | Riemannian model with an unregularized covariance estimator (not `oas` / `lwf` / `sch`) and epochs with no more time samples than channels |
+| `STAT-101` | `before_augmentation` | `few_training_epochs_per_class` | a class with fewer than `min_epochs_per_class` real training epochs (counted before augmentation adds copies), per split or fold |
+| `SEL-101` | `before_augmentation` | `validation_misses_training_classes` | validation data (training mode) without a class that is in the training data |
+
+Preprocessing and model-specific rules do not need their own phase or schema field: preprocessing is the
+`PRE` category, and a rule for one kind of model narrows itself by the model config (e.g. PRE-103 checks
+`model.model_name` and `model.parameters.estimator`). Preprocessing checks that read MNE epochs live in
+`runtime_preprocessing_checks.py`; recordings whose data are not MNE epochs are skipped.
 
 ### Writing a runtime check
 
