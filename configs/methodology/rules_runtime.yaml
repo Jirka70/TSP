@@ -37,6 +37,60 @@ rules:
     impact: Metrics on one class do not show whether the model separates classes.
     remediation: Use a stratified split / more test data, or evaluate on data that contain all classes.
 
+  # --- Preprocessing and its compatibility with the model (checkpoint before_split) ---
+
+  - id: PRE-101
+    title: Recordings differ in channels, sampling frequency or epoch length
+    phase: runtime
+    certainty: proven
+    pipeline_modes: [ training, benchmark ]
+    check: consistent_signal_layout   # checkpoint: before_split
+    impact: Epochs of all recordings are stacked into one array; a different channel order or sampling frequency mixes incomparable features without an error.
+    remediation: Load recordings with the same channel montage (same names and order) and resample them to one sampling frequency (paradigm.resampling).
+
+  - id: PRE-102
+    title: Epoch cleaning dropped a large share of epochs
+    phase: runtime
+    certainty: suspected
+    pipeline_modes: [ training, benchmark ]
+    check: epoch_cleaning_drop_rate   # checkpoint: before_split
+    params:
+      max_dropped_ratio: 0.5
+    severity: { publication: warn }   # many dropped epochs is a data-quality warning, not a proven flaw
+    impact: The result describes only the "clean" part of the data; if the dropped epochs differ between classes, cleaning also changes the class balance.
+    remediation: Check annotations / AutoReject settings (consensus, n_interpolate) and report how many epochs were dropped.
+
+  - id: PRE-103
+    title: Singular covariances from epochs shorter than the channel count
+    phase: runtime
+    certainty: proven
+    pipeline_modes: [ training, benchmark ]
+    check: covariance_from_short_epochs   # checkpoint: before_split
+    impact: Riemannian models need positive definite covariances; singular ones make training fail or give unstable results.
+    remediation: Use a regularized estimator (model.parameters.estimator=oas / lwf), longer epochs, a higher sampling frequency, or fewer channels.
+
+  # --- Training data after the split (checkpoint before_augmentation) ---
+
+  - id: STAT-101
+    title: Too few training epochs of a class
+    phase: runtime
+    certainty: suspected
+    pipeline_modes: [ training, benchmark ]
+    check: few_training_epochs_per_class   # checkpoint: before_augmentation
+    params:
+      min_epochs_per_class: 10
+    impact: With very few real examples a class cannot be learned reliably; augmentation only adds copies of the same epochs.
+    remediation: Load more data for the class, or use a split that leaves more data for training.
+
+  - id: SEL-101
+    title: Validation data miss a training class
+    phase: runtime
+    certainty: suspected
+    pipeline_modes: [ training ]
+    check: validation_misses_training_classes   # checkpoint: before_augmentation
+    impact: The model (epoch, early stopping) is selected without seeing how it handles the missing class.
+    remediation: Use a stratified split or a larger split.ratios.validation.
+
   # Not implemented yet:
   # - GRP-101 (windows of the same trial in train and test) needs a trial id on every epoch;
   #   provenance is kept only per recording (subject / session / run).

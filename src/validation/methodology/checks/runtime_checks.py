@@ -50,17 +50,19 @@ MAX_LISTED_GROUPS = 5
 
 
 @dataclass(frozen=True)
-class TrainTestPartition:
-    """Recordings a model learns from (train + validation) and the recordings it is tested on.
+class SplitPartition:
+    """Train, validation and test recordings of the split or of one cross-validation fold.
 
     Attributes:
         name: Location used in findings, e.g. ``split`` or ``fold 2``.
-        training_recordings: Train and validation recordings (validation selects the model, so it counts too).
+        train_recordings: Recordings the model is fitted on.
+        validation_recordings: Recordings that select the model (empty for folds).
         test_recordings: Test recordings.
     """
 
     name: str
-    training_recordings: list[RecordingDTO]
+    train_recordings: list[RecordingDTO]
+    validation_recordings: list[RecordingDTO]
     test_recordings: list[RecordingDTO]
 
 
@@ -89,7 +91,7 @@ def groups_disjoint_for_protocol(ctx: CheckContext) -> list[Finding]:
     """No group that must be new in the test data (see ``GROUP_FIELDS_BY_SCHEME``) is also in the training data.
 
     Checked for the train / validation / test split and for every cross-validation fold.
-    Raw augmented copies count as their original session.
+    Validation selects the model, so it counts as training data. Raw augmented copies count as their original session.
     """
     split = require_checkpoint_data(ctx, DatasetSplitDTO)
     scheme = ctx.config.protocol.evaluation_scheme
@@ -98,8 +100,9 @@ def groups_disjoint_for_protocol(ctx: CheckContext) -> list[Finding]:
         return []
 
     findings: list[Finding] = []
-    for partition in train_test_partitions(split):
-        training_groups = collect_group_keys(partition.training_recordings, group_fields)
+    for partition in split_partitions(split):
+        training_recordings = partition.train_recordings + partition.validation_recordings
+        training_groups = collect_group_keys(training_recordings, group_fields)
         test_groups = collect_group_keys(partition.test_recordings, group_fields)
         shared_groups = training_groups & test_groups
         if len(shared_groups) == 0:
@@ -134,6 +137,68 @@ def single_class_test_data(ctx: CheckContext) -> list[Finding]:
             Finding(
                 detail=f"Test data contain only class {sorted(classes)[0]!r}; metrics do not measure class separation.",
                 location=location,
+            )
+        )
+    return findings
+
+
+@methodology_check("few_training_epochs_per_class", checkpoint=RuntimeCheckpoint.BEFORE_AUGMENTATION)
+def few_training_epochs_per_class(ctx: CheckContext) -> list[Finding]:
+    """Every class should have enough real training epochs (counted before augmentation adds copies).
+
+    Params:
+        min_epochs_per_class: recommended minimum of training epochs per class (default 10).
+    """
+    min_epochs_per_class = int(ctx.params.get("min_epochs_per_class", 10))
+    split = require_checkpoint_data(ctx, DatasetSplitDTO)
+
+    findings: list[Finding] = []
+    for partition in split_partitions(split):
+        epoch_counts = count_epochs_per_class(partition.train_recordings)
+        rare_classes = [
+            f"{label} ({count})" for label, count in epoch_counts.items() if count < min_epochs_per_class
+        ]
+        if len(rare_classes) == 0:
+            continue
+
+        findings.append(
+            Finding(
+                detail=(
+                    f"Class(es) {describe_values(rare_classes)} have fewer than {min_epochs_per_class} "
+                    f"training epochs; the model cannot learn them reliably."
+                ),
+                location=f"{partition.name}.train",
+            )
+        )
+    return findings
+
+
+@methodology_check("validation_misses_training_classes", checkpoint=RuntimeCheckpoint.BEFORE_AUGMENTATION)
+def validation_misses_training_classes(ctx: CheckContext) -> list[Finding]:
+    """Validation data that select the model should contain every class of the training data.
+
+    Splits without validation data are not reported.
+    """
+    split = require_checkpoint_data(ctx, DatasetSplitDTO)
+
+    findings: list[Finding] = []
+    for partition in split_partitions(split):
+        validation_classes = collect_classes(partition.validation_recordings)
+        training_classes = collect_classes(partition.train_recordings)
+        if validation_classes is None or training_classes is None:
+            continue
+
+        missing_classes = training_classes - validation_classes
+        if len(missing_classes) == 0:
+            continue
+
+        findings.append(
+            Finding(
+                detail=(
+                    f"Validation data miss training class(es) {describe_values(sorted(missing_classes))}; "
+                    f"model selection ignores how the model handles them."
+                ),
+                location=f"{partition.name}.validation",
             )
         )
     return findings
@@ -193,23 +258,24 @@ def find_subjects_with_too_few_sessions(recordings: Sequence[RecordingDTO], min_
     ]
 
 
-def train_test_partitions(split: DatasetSplitDTO) -> list[TrainTestPartition]:
-    """Training / test recordings of the split: one partition, or one per cross-validation fold."""
+def split_partitions(split: DatasetSplitDTO) -> list[SplitPartition]:
+    """Partitions of the split: one for the train / validation / test split, or one per cross-validation fold."""
     if split.folds is not None:
         return [
-            TrainTestPartition(
+            SplitPartition(
                 name=f"fold {fold.fold_idx}",
-                training_recordings=recordings_of(fold.train_data),
+                train_recordings=recordings_of(fold.train_data),
+                validation_recordings=[],
                 test_recordings=recordings_of(fold.test_data),
             )
             for fold in split.folds
         ]
 
-    training_recordings = recordings_of(split.train) + recordings_of(split.validation)
     return [
-        TrainTestPartition(
+        SplitPartition(
             name="split",
-            training_recordings=training_recordings,
+            train_recordings=recordings_of(split.train),
+            validation_recordings=recordings_of(split.validation),
             test_recordings=recordings_of(split.test),
         )
     ]
@@ -279,6 +345,18 @@ def collect_classes(recordings: Sequence[RecordingDTO]) -> set[str] | None:
     if not has_labels:
         return None
     return classes
+
+
+def count_epochs_per_class(recordings: Sequence[RecordingDTO]) -> dict[str, int]:
+    """Number of epochs of every class label in the recordings (recordings without labels are skipped)."""
+    epoch_counts: dict[str, int] = {}
+    for recording in recordings:
+        labels = recording_labels(recording)
+        if labels is None:
+            continue
+        for label in labels.tolist():
+            epoch_counts[str(label)] = epoch_counts.get(str(label), 0) + 1
+    return epoch_counts
 
 
 def recording_labels(recording: RecordingDTO) -> np.ndarray | None:

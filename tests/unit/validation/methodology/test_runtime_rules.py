@@ -3,10 +3,12 @@
 import json
 from pathlib import Path
 
+import mne
+import numpy as np
 import pytest
 from hydra import compose, initialize_config_dir
 
-from src.types.dto.config.experiment_config import ExperimentConfig
+from src.types.dto.config.experiment_config import ExperimentConfig, Mode
 from src.types.dto.config.protocol_config import EvaluationScheme, RigorLevel
 from src.types.dto.epoch_preprocessing.epoch_preprocessed_dto import EpochPreprocessedDTO
 from src.types.dto.evaluation.evaluation_input_dto import ExperimentEvaluationInputDTO, TrainingEvaluationInputDTO
@@ -78,6 +80,11 @@ def test_runtime_rules_are_bound_to_checkpoints() -> None:
         "PROT-102": RuntimeCheckpoint.BEFORE_SPLIT,
         "PROT-101": RuntimeCheckpoint.BEFORE_AUGMENTATION,
         "EVAL-101": RuntimeCheckpoint.BEFORE_EVALUATION,
+        "PRE-101": RuntimeCheckpoint.BEFORE_SPLIT,
+        "PRE-102": RuntimeCheckpoint.BEFORE_SPLIT,
+        "PRE-103": RuntimeCheckpoint.BEFORE_SPLIT,
+        "STAT-101": RuntimeCheckpoint.BEFORE_AUGMENTATION,
+        "SEL-101": RuntimeCheckpoint.BEFORE_AUGMENTATION,
     }
 
 
@@ -193,7 +200,7 @@ def test_runtime_validation_evaluates_only_rules_of_the_checkpoint(tmp_path: Pat
     report = MethodologyValidator.from_file().validate_runtime(config, RuntimeCheckpoint.BEFORE_SPLIT, loaded_data)
 
     evaluated_rule_ids = report.passed_rules + [skipped.rule_id for skipped in report.skipped_rules]
-    assert evaluated_rule_ids == ["PROT-102"]
+    assert sorted(evaluated_rule_ids) == ["PRE-101", "PRE-102", "PRE-103", "PROT-102"]
     assert report.checkpoints == [RuntimeCheckpoint.BEFORE_SPLIT]
 
 
@@ -235,3 +242,116 @@ def test_disabled_guard_evaluates_nothing(tmp_path: Path) -> None:
     guard.check(RuntimeCheckpoint.BEFORE_AUGMENTATION, split)
 
     assert not (tmp_path / REPORT_FILE_NAMES[RulePhase.RUNTIME]).exists()
+
+
+def mne_recording(
+    subject: int,
+    channel_names: list[str] | None = None,
+    sampling_frequency: float = 100.0,
+    time_sample_count: int = 50,
+    epoch_count: int = 4,
+) -> RecordingDTO:
+    channel_names = channel_names or ["C3", "Cz", "C4", "Pz"]
+    info = mne.create_info(channel_names, sampling_frequency, "eeg")
+    signal = np.zeros((epoch_count, len(channel_names), time_sample_count))
+    labels = [1 + epoch_index % 2 for epoch_index in range(epoch_count)]
+    events = np.column_stack([np.arange(epoch_count) * 1000, np.zeros(epoch_count, dtype=int), labels])
+    epochs = mne.EpochsArray(signal, info, events=events, event_id={"left": 1, "right": 2}, verbose=False)
+    return RecordingDTO(
+        data=epochs,
+        dataset_name="BNCI2014_001",
+        subject_id=subject,
+        session_id="0train",
+        run_id="0",
+    )
+
+
+def with_estimator(config: ExperimentConfig, estimator: str) -> ExperimentConfig:
+    parameters = {**config.model.parameters, "estimator": estimator}
+    return config.model_copy(update={"model": config.model.model_copy(update={"parameters": parameters})})
+
+
+def test_different_channel_order_is_reported(tmp_path: Path) -> None:
+    config = load_config(EvaluationScheme.CROSS_SESSION, tmp_path)
+    loaded_data = epochs(mne_recording(1), mne_recording(2, channel_names=["Cz", "C3", "C4", "Pz"]))
+
+    violations = violations_at(config, RuntimeCheckpoint.BEFORE_SPLIT, loaded_data)
+
+    assert violations.get("PRE-101") == ["data.channels"]
+
+
+def test_same_signal_layout_passes(tmp_path: Path) -> None:
+    config = load_config(EvaluationScheme.CROSS_SESSION, tmp_path)
+    loaded_data = epochs(mne_recording(1), mne_recording(2))
+
+    assert "PRE-101" not in violations_at(config, RuntimeCheckpoint.BEFORE_SPLIT, loaded_data)
+
+
+def test_heavy_epoch_cleaning_is_reported_and_ignored_events_do_not_count(tmp_path: Path) -> None:
+    config = load_config(EvaluationScheme.CROSS_SESSION, tmp_path)
+    heavily_cleaned = mne_recording(1, epoch_count=8)
+    heavily_cleaned.data.drop([0, 1, 2, 3, 4], reason="AUTOREJECT", verbose=False)
+    ignored_events_only = mne_recording(2, epoch_count=8)
+    ignored_events_only.data.drop([0, 1, 2, 3, 4], reason="IGNORED", verbose=False)
+
+    report = MethodologyValidator.from_file().validate_runtime(
+        config,
+        RuntimeCheckpoint.BEFORE_SPLIT,
+        epochs(heavily_cleaned, ignored_events_only),
+    )
+
+    cleaning_violations = [violation for violation in report.violations if violation.rule.id == "PRE-102"]
+    assert len(cleaning_violations) == 1
+    assert "subject=1" in cleaning_violations[0].detail
+    assert "subject=2" not in cleaning_violations[0].detail
+    assert cleaning_violations[0].action == RuleAction.WARN
+
+
+def test_unregularized_covariance_of_short_epochs_is_reported(tmp_path: Path) -> None:
+    config = with_estimator(load_config(EvaluationScheme.CROSS_SESSION, tmp_path), "scm")
+    loaded_data = epochs(mne_recording(1, time_sample_count=3))
+
+    violations = violations_at(config, RuntimeCheckpoint.BEFORE_SPLIT, loaded_data)
+
+    assert violations.get("PRE-103") == ["model.parameters.estimator"]
+
+
+def test_regularized_covariance_of_short_epochs_passes(tmp_path: Path) -> None:
+    config = with_estimator(load_config(EvaluationScheme.CROSS_SESSION, tmp_path), "oas")
+    loaded_data = epochs(mne_recording(1, time_sample_count=3))
+
+    assert "PRE-103" not in violations_at(config, RuntimeCheckpoint.BEFORE_SPLIT, loaded_data)
+
+
+def test_class_with_few_training_epochs_is_reported_per_fold(tmp_path: Path) -> None:
+    config = load_config(EvaluationScheme.CROSS_SESSION, tmp_path)
+    enough_epochs = recording(1, labels=[1] * 10 + [2] * 10)
+    few_epochs_of_class_2 = recording(1, labels=[1] * 10 + [2] * 3)
+    folds = [
+        FoldDTO(fold_idx=0, train_data=epochs(enough_epochs), test_data=epochs(recording(2))),
+        FoldDTO(fold_idx=1, train_data=epochs(few_epochs_of_class_2), test_data=epochs(recording(2))),
+    ]
+
+    violations = violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, DatasetSplitDTO(folds=folds))
+
+    assert violations.get("STAT-101") == ["fold 1.train"]
+
+
+def test_validation_without_a_training_class_is_reported(tmp_path: Path) -> None:
+    config = load_config(EvaluationScheme.CROSS_SESSION, tmp_path).model_copy(update={"mode": Mode.TRAINING})
+    split = DatasetSplitDTO(
+        train=epochs(recording(1, labels=[1] * 10 + [2] * 10)),
+        validation=epochs(recording(1, labels=[1, 1])),
+        test=epochs(recording(2, labels=[1, 2])),
+    )
+
+    violations = violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split)
+
+    assert violations.get("SEL-101") == ["split.validation"]
+
+
+def test_split_without_validation_is_not_reported_for_missing_classes(tmp_path: Path) -> None:
+    config = load_config(EvaluationScheme.CROSS_SESSION, tmp_path).model_copy(update={"mode": Mode.TRAINING})
+    split = DatasetSplitDTO(train=epochs(recording(1, labels=[1] * 10 + [2] * 10)), test=epochs(recording(2)))
+
+    assert "SEL-101" not in violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split)
