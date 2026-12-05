@@ -27,6 +27,8 @@ from src.types.interfaces.visualizer import IVisualizer
 from src.types.interfaces.model.model_loader import IModelLoader
 from src.types.interfaces.model.model_serializer import IModelSerializer
 from src.types.dto.evaluation.evaluation_result_dto import EvaluationResultDTO
+from src.validation.methodology.rule_model import RuntimeCheckpoint
+from src.validation.methodology.runtime_methodology_guard import RuntimeMethodologyGuard
 
 
 class ExperimentPipeline(IPipeline):
@@ -48,6 +50,7 @@ class ExperimentPipeline(IPipeline):
         visualizer: IVisualizer,
         artifact_saver: IArtifactSaver,
         model_serializer: IModelSerializer,
+        methodology_guard: RuntimeMethodologyGuard,
     ) -> None:
         """Initialize the pipeline with all necessary functional stage engines."""
         self._log = logging.getLogger(__name__)
@@ -60,6 +63,7 @@ class ExperimentPipeline(IPipeline):
         self._visualizer = visualizer
         self._artifact_saver = artifact_saver
         self._model_serializer = model_serializer
+        self._methodology_guard = methodology_guard
 
     def run(self, config: ExperimentConfig, run_ctx: RunContext) -> None:
         """
@@ -68,6 +72,9 @@ class ExperimentPipeline(IPipeline):
         Args:
             config (ExperimentConfig): The master configuration object for the experiment run.
             run_ctx (RunContext): Context keeping track of unique runtime metadata.
+
+        Raises:
+            MethodologyViolationError: If a runtime methodology rule blocks the run.
         """
         load_result: StepResult[RawDataDTO] = self._data_loader.run(config.source, run_ctx)
 
@@ -94,6 +101,7 @@ class ExperimentPipeline(IPipeline):
             trained_model=trained_model,
             data=epoch_preprocessing_result.data,
         )
+        self._methodology_guard.check(RuntimeCheckpoint.BEFORE_EVALUATION, evaluation_input)
         evaluation_result: StepResult[EvaluationResultDTO] = self._evaluator.run(evaluation_input, run_ctx)
 
         self._visualizer.visualize_evaluation(evaluation_result.data, run_ctx, trained_model.model_name)

@@ -30,6 +30,8 @@ from src.types.interfaces.raw_augmentor import IRawAugmentor
 from src.types.interfaces.raw_preprocessing import IRawPreprocessing
 from src.types.interfaces.splitter import ISplitter
 from src.types.interfaces.visualizer import IVisualizer
+from src.validation.methodology.rule_model import RuntimeCheckpoint
+from src.validation.methodology.runtime_methodology_guard import RuntimeMethodologyGuard
 
 
 class BenchmarkPipeline(IPipeline):
@@ -61,6 +63,7 @@ class BenchmarkPipeline(IPipeline):
         model_trainer: IModelTrainer,
         evaluator: ICrossValidationEvaluator,
         visualizer: IVisualizer,
+        methodology_guard: RuntimeMethodologyGuard,
     ) -> None:
         """Initialize the benchmark pipeline with all required stage components."""
         self._log = logging.getLogger(__name__)
@@ -75,6 +78,7 @@ class BenchmarkPipeline(IPipeline):
         self._model_trainer = model_trainer
         self._evaluator = evaluator
         self._visualizer = visualizer
+        self._methodology_guard = methodology_guard
 
     def run(self, config: ExperimentConfig, run_ctx: RunContext) -> None:
         """
@@ -98,6 +102,7 @@ class BenchmarkPipeline(IPipeline):
 
         Raises:
             ValueError: If splitting produces no folds.
+            MethodologyViolationError: If a runtime methodology rule blocks the run.
         """
         # --- 1. Data Loading ---
         load_result: StepResult[RawDataDTO] = self._data_loader.run(config.source, run_ctx)
@@ -125,9 +130,11 @@ class BenchmarkPipeline(IPipeline):
 
         # --- 6. MOABB Splitting into folds ---
         splitting_input = SplitInputDTO(config.split, epoch_preprocessing_result.data)
+        self._methodology_guard.check(RuntimeCheckpoint.BEFORE_SPLIT, splitting_input.data)
         splitting_result: StepResult[DatasetSplitDTO] = self._splitting.run(splitting_input, run_ctx)
 
         # --- 7. Augmentation ---
+        self._methodology_guard.check(RuntimeCheckpoint.BEFORE_AUGMENTATION, splitting_result.data)
         augmentation_input = AugmentationInputDTO(config.augmentation, splitting_result.data)
         augmentation_result = self._augmentation.run(augmentation_input, run_ctx)
 
@@ -155,6 +162,7 @@ class BenchmarkPipeline(IPipeline):
             trained_models=model_training_result.data.trained_models,
             folds=folds,
         )
+        self._methodology_guard.check(RuntimeCheckpoint.BEFORE_EVALUATION, fold_evaluation_input)
         self._evaluator.run(fold_evaluation_input, run_ctx)
 
         self._log.info("Benchmark pipeline finished successfully.")

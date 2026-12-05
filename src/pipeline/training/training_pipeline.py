@@ -34,6 +34,8 @@ from src.types.interfaces.raw_augmentor import IRawAugmentor
 from src.types.interfaces.raw_preprocessing import IRawPreprocessing
 from src.types.interfaces.splitter import ISplitter
 from src.types.interfaces.visualizer import IVisualizer
+from src.validation.methodology.rule_model import RuntimeCheckpoint
+from src.validation.methodology.runtime_methodology_guard import RuntimeMethodologyGuard
 
 
 class TrainingPipeline(IPipeline):
@@ -69,6 +71,7 @@ class TrainingPipeline(IPipeline):
         visualizer: IVisualizer,
         artifact_saver: IArtifactSaver,
         model_serializer: IModelSerializer,
+        methodology_guard: RuntimeMethodologyGuard,
     ) -> None:
         self._data_loader = data_loader
         self._run_context_factory = RunContextFactory()
@@ -85,6 +88,7 @@ class TrainingPipeline(IPipeline):
         self._visualizer = visualizer
         self._artifact_saver = artifact_saver
         self._model_serializer = model_serializer
+        self._methodology_guard = methodology_guard
 
     def run(self, config: ExperimentConfig, run_ctx: RunContext) -> None:
         """
@@ -96,6 +100,7 @@ class TrainingPipeline(IPipeline):
 
         Raises:
             ValueError: If splitting produces no train data.
+            MethodologyViolationError: If a runtime methodology rule blocks the run.
         """
         # --- 1. Data Loading ---
         load_result: StepResult[RawDataDTO] = self._data_loader.run(config.source, run_ctx)
@@ -123,12 +128,14 @@ class TrainingPipeline(IPipeline):
 
         # --- 6. Splitting (train / test / validation; folds=None) ---
         splitting_input = SplitInputDTO(config.split, epoch_preprocessing_result.data)
+        self._methodology_guard.check(RuntimeCheckpoint.BEFORE_SPLIT, splitting_input.data)
         splitting_result: StepResult[DatasetSplitDTO] = self._splitting.run(splitting_input, run_ctx)
 
         if splitting_result.data.train is None:
             raise ValueError("Splitting returned no train data. Cannot continue training.")
 
         # --- 7. Augmentation (train data only) ---
+        self._methodology_guard.check(RuntimeCheckpoint.BEFORE_AUGMENTATION, splitting_result.data)
         augmentation_input = AugmentationInputDTO(config.augmentation, splitting_result.data)
         augmentation_result: StepResult[DatasetSplitDTO] = self._augmentation.run(augmentation_input, run_ctx)
 
@@ -157,6 +164,7 @@ class TrainingPipeline(IPipeline):
                 trained_model=final_training_result.data.trained_model,
                 test_data=augmented_split.test,
             )
+            self._methodology_guard.check(RuntimeCheckpoint.BEFORE_EVALUATION, evaluation_input)
             evaluation_result = self._evaluator.run(evaluation_input, run_ctx)
             self._visualizer.visualize_evaluation(evaluation_result.data, run_ctx, final_training_result.data.trained_model.model_name)
         else:

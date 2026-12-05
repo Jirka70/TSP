@@ -17,6 +17,7 @@ from src.validation.methodology.methodology_report import resolve_report_dir
 from src.validation.methodology.methodology_validator import MethodologyValidator
 from src.validation.methodology.rule_loader import RulesCatalogError
 from src.validation.methodology.rule_validator import RuleValidator
+from src.validation.methodology.runtime_methodology_guard import MethodologyViolationError, RuntimeMethodologyGuard
 
 # A logger for this file
 log = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ def my_app(cfg):
     # Methodology validation (rules: configs/methodology/, strictness: protocol.rigor; rigor=none skips it)
     if ex_conf.protocol.rigor == RigorLevel.NONE:
         log.warning("Methodology validation disabled (protocol.rigor=none): rules are not applied")
+        methodology_guard = RuntimeMethodologyGuard.disabled(ex_conf)
     else:
         try:
             rule_catalog = RuleValidator().validate()
@@ -48,13 +50,15 @@ def my_app(cfg):
             log.error("Invalid methodology rules configuration: %s", error)
             return
 
-        methodology_report = MethodologyValidator(rule_catalog).validate(ex_conf)
+        methodology_validator = MethodologyValidator(rule_catalog)
+        methodology_report = methodology_validator.validate(ex_conf)
         report_path = methodology_report.save(resolve_report_dir(ex_conf))
         if methodology_report.is_valid:
             log.info(f"Methodology validated (rigor={methodology_report.rigor.value}, violations={len(methodology_report.violations)}), report: {report_path}")
         else:
             log.error(f"Methodology validation failed (rigor={methodology_report.rigor.value}), report: {report_path}")
             return
+        methodology_guard = RuntimeMethodologyGuard(methodology_validator, ex_conf)
 
     # Logging setup
     setup_pipeline_logging(ex_conf.logging)
@@ -96,6 +100,7 @@ def my_app(cfg):
             visualizer,
             saver,
             model_serializer,
+            methodology_guard,
         )
 
     elif ex_conf.mode == Mode.EXPERIMENT.value:
@@ -112,6 +117,7 @@ def my_app(cfg):
             visualizer=visualizer,
             artifact_saver=saver,
             model_serializer=model_serializer,
+            methodology_guard=methodology_guard,
         )
     elif ex_conf.mode == Mode.BENCHMARK.value:
         raw_augmentation = sf.create_raw_augmentation_stage()
@@ -133,11 +139,15 @@ def my_app(cfg):
             model_trainer=model_trainer,
             evaluator=evaluator,
             visualizer=visualizer,
+            methodology_guard=methodology_guard,
         )
     else:
         raise ValueError(f"Mode {ex_conf.mode} is not supported")
 
-    pipeline.run(ex_conf, run_ctx)
+    try:
+        pipeline.run(ex_conf, run_ctx)
+    except MethodologyViolationError as error:
+        log.error("%s", error)
 
 
 if __name__ == "__main__":
