@@ -40,7 +40,25 @@ class RulePhase(str, Enum):
     """Before the run, from the experiment configuration only."""
 
     RUNTIME = "runtime"
-    """During the run, from the actual data (e.g. after splitting). Not wired into pipelines yet."""
+    """During the run, from the actual input data of a pipeline stage (see ``RuntimeCheckpoint``)."""
+
+
+class RuntimeCheckpoint(str, Enum):
+    """Point in a pipeline run where runtime rules are evaluated.
+
+    Each checkpoint is evaluated right before the named stage and receives that stage's input data.
+    The data type is fixed per checkpoint, so each runtime check declares its checkpoint at registration.
+    """
+
+    BEFORE_SPLIT = "before_split"
+    """``EpochPreprocessedDTO``: all epochs before they are split (training, benchmark)."""
+
+    BEFORE_AUGMENTATION = "before_augmentation"
+    """``DatasetSplitDTO``: the split train / validation / test data or folds (training, benchmark)."""
+
+    BEFORE_EVALUATION = "before_evaluation"
+    """Evaluation input DTO of the pipeline (``TrainingEvaluationInputDTO``,
+    ``CrossValidationEvaluationInputDTO`` or ``ExperimentEvaluationInputDTO``)."""
 
 
 class Certainty(str, Enum):

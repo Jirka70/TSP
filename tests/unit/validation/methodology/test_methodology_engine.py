@@ -120,7 +120,7 @@ def test_default_catalog_loads_and_all_checks_exist() -> None:
     for rule in catalog.rules:
         if rule.check is not None:
             assert rule.check in checks
-            assert checks[rule.check].phase == RulePhase.STATIC
+            assert checks[rule.check].phase == rule.phase
 
 
 def test_rule_validator_returns_pydantic_validated_catalog() -> None:

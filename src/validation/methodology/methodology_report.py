@@ -10,10 +10,14 @@ from typing import Any
 
 from src.types.dto.config.experiment_config import ExperimentConfig
 from src.types.dto.config.protocol_config import RigorLevel
-from src.validation.methodology.rule_model import MethodologyRule, RuleAction, RulePhase
+from src.validation.methodology.rule_model import MethodologyRule, RuleAction, RulePhase, RuntimeCheckpoint
 from src.validation.validation_message import ValidationMessage, ValidationMessageSeverity
 
-REPORT_FILE_NAME = "methodology_report.json"
+REPORT_FILE_NAMES: dict[RulePhase, str] = {
+    RulePhase.STATIC: "methodology_report.json",
+    RulePhase.RUNTIME: "methodology_report_runtime.json",
+}
+"""Report file per phase, so the runtime report does not overwrite the static one."""
 
 ACTION_TO_SEVERITY: dict[RuleAction, ValidationMessageSeverity] = {
     RuleAction.INFO: ValidationMessageSeverity.INFO,
@@ -30,6 +34,7 @@ class RuleViolation:
     action: RuleAction
     detail: str
     location: str | None = None
+    checkpoint: RuntimeCheckpoint | None = None
 
     def to_message(self) -> ValidationMessage:
         """Converts the violation into a generic validation message."""
@@ -48,6 +53,7 @@ class RuleViolation:
             "action": self.action.value,
             "certainty": self.rule.certainty.value,
             "phase": self.rule.phase.value,
+            "checkpoint": None if self.checkpoint is None else self.checkpoint.value,
             "detail": self.detail,
             "location": self.location,
             "impact": self.rule.impact,
@@ -73,6 +79,7 @@ class MethodologyReport:
     violations: list[RuleViolation] = field(default_factory=list)
     passed_rules: list[str] = field(default_factory=list)
     skipped_rules: list[SkippedRule] = field(default_factory=list)
+    checkpoints: list[RuntimeCheckpoint] = field(default_factory=list)
     created_at_utc: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     @property
@@ -85,6 +92,13 @@ class MethodologyReport:
         """``False`` when any violated rule blocks the experiment at the current rigor."""
         return not any(violation.action == RuleAction.ERROR for violation in self.violations)
 
+    def extend(self, other: MethodologyReport) -> None:
+        """Appends the results of ``other`` (e.g. a later runtime checkpoint) to this report."""
+        self.violations.extend(other.violations)
+        self.passed_rules.extend(other.passed_rules)
+        self.skipped_rules.extend(other.skipped_rules)
+        self.checkpoints.extend(other.checkpoints)
+
     def to_dict(self) -> dict[str, Any]:
         """JSON-serializable representation (stored next to the experiment outputs)."""
         return {
@@ -96,13 +110,14 @@ class MethodologyReport:
             "protocol": self.config.protocol.model_dump(mode="json"),
             "summary": {action.value: sum(1 for v in self.violations if v.action == action) for action in ACTION_TO_SEVERITY},
             "violations": [violation.to_dict() for violation in self.violations],
+            "checkpoints": [checkpoint.value for checkpoint in self.checkpoints],
             "passed_rules": self.passed_rules,
             "skipped_rules": [{"rule_id": s.rule_id, "reason": s.reason} for s in self.skipped_rules],
         }
 
     def save(self, output_dir: Path | str) -> Path:
-        """Writes the report as JSON into ``output_dir`` and returns the file path."""
-        path = Path(output_dir) / REPORT_FILE_NAME
+        """Writes the report as JSON into ``output_dir`` (file name by phase) and returns the file path."""
+        path = Path(output_dir) / REPORT_FILE_NAMES[self.phase]
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as report_file:
             json.dump(self.to_dict(), report_file, indent=2, ensure_ascii=False)

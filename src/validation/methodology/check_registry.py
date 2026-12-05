@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.types.dto.config.experiment_config import ExperimentConfig
-from src.validation.methodology.rule_model import RulePhase
+from src.validation.methodology.rule_model import RulePhase, RuntimeCheckpoint
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,8 @@ class CheckContext:
     Attributes:
         config: Validated experiment configuration.
         params: Rule parameters from the catalog (``params:``).
-        data: Runtime data for runtime checks (e.g. ``DatasetSplitDTO``); ``None`` for static checks.
+        data: Input data of the stage at the check's runtime checkpoint (see ``RuntimeCheckpoint``);
+            ``None`` for static checks.
     """
 
     config: ExperimentConfig
@@ -43,27 +44,44 @@ CheckFn = Callable[[CheckContext], list[Finding]]
 
 @dataclass(frozen=True)
 class RegisteredCheck:
-    """A check function together with the phase it belongs to."""
+    """A check function together with the phase and runtime checkpoint it belongs to.
+
+    Attributes:
+        name: Name referenced from the catalog (``check: <name>``).
+        checkpoint: Runtime checkpoint whose data the check reads; ``None`` for static checks.
+        fn: The check function.
+    """
 
     name: str
-    phase: RulePhase
+    checkpoint: RuntimeCheckpoint | None
     fn: CheckFn
+
+    @property
+    def phase(self) -> RulePhase:
+        """``runtime`` for checks bound to a checkpoint, otherwise ``static``."""
+        if self.checkpoint is None:
+            return RulePhase.STATIC
+        return RulePhase.RUNTIME
 
 
 _REGISTRY: dict[str, RegisteredCheck] = {}
 
 
-def methodology_check(name: str, phase: RulePhase = RulePhase.STATIC) -> Callable[[CheckFn], CheckFn]:
+def methodology_check(name: str, checkpoint: RuntimeCheckpoint | None = None) -> Callable[[CheckFn], CheckFn]:
     """Registers a function as a methodology check under ``name``.
 
     The function receives a ``CheckContext`` and returns a list of findings
     (an empty list means the rule is satisfied).
+
+    Args:
+        name: Name referenced from the catalog.
+        checkpoint: Runtime checkpoint of the check; ``None`` registers a static (config-only) check.
     """
 
     def decorator(fn: CheckFn) -> CheckFn:
         if name in _REGISTRY:
             raise ValueError(f"Methodology check '{name}' is already registered.")
-        _REGISTRY[name] = RegisteredCheck(name=name, phase=phase, fn=fn)
+        _REGISTRY[name] = RegisteredCheck(name=name, checkpoint=checkpoint, fn=fn)
         return fn
 
     return decorator
