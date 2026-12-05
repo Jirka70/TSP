@@ -1,0 +1,42 @@
+# =====================================================================
+# Methodology rules - Runtime rules (actual data during the run)
+# =====================================================================
+# Evaluated by RuntimeMethodologyGuard right before selected pipeline stages
+# (checkpoint is given by the registered check, see checks/runtime_checks.py).
+# Part of the methodology rules catalog; see _README.md (section "Runtime rules").
+# =====================================================================
+
+rules:
+
+  - id: PROT-102
+    title: Loaded data do not contain enough groups for the declared protocol
+    phase: runtime
+    certainty: proven
+    pipeline_modes: [ training, benchmark ]
+    check: enough_groups_in_data   # checkpoint: before_split
+    params:
+      min_subjects: 2
+      min_sessions: 2
+    impact: The declared evaluation scheme cannot be evaluated with the data actually loaded (e.g. subject_ids=null but the dataset has one subject).
+    remediation: Load more subjects / sessions in `source`, or change protocol.evaluation_scheme.
+
+  - id: PROT-101
+    title: Test group also present in training data
+    phase: runtime
+    certainty: proven
+    pipeline_modes: [ training, benchmark ]
+    check: groups_disjoint_for_protocol   # checkpoint: before_augmentation
+    impact: The test data are not new for the declared scheme (same subject / session / dataset seen in training or validation); the score is optimistic.
+    remediation: Use a split matching protocol.evaluation_scheme (e.g. split=cross_validation/moabb_cross_subject) and no raw augmentation before the split.
+
+  - id: EVAL-101
+    title: Test data contain a single class
+    phase: runtime
+    certainty: suspected
+    check: single_class_test_data   # checkpoint: before_evaluation
+    impact: Metrics on one class do not show whether the model separates classes.
+    remediation: Use a stratified split / more test data, or evaluate on data that contain all classes.
+
+  # Not implemented yet:
+  # - GRP-101 (windows of the same trial in train and test) needs a trial id on every epoch;
+  #   provenance is kept only per recording (subject / session / run).
