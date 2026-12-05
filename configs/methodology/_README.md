@@ -1,9 +1,14 @@
 # Methodology rules
 
 Rules describing methodological errors that must **not** happen in an experiment.
-They are evaluated by `MethodologyValidator` (`src/validation/methodology/`) after the
-schema validation and before the pipeline is built. The result is written as a JSON
-report next to the experiment outputs.
+They are evaluated by `MethodologyValidator` (`src/validation/methodology/`) in two phases:
+
+- **static** rules: from the config, after the schema validation and before the pipeline is built;
+- **runtime** rules: from the actual data, right before selected pipeline stages
+  (see [Runtime rules](#runtime-rules)).
+
+The results are written as JSON reports next to the experiment outputs
+(`methodology_report.json` for static rules, `methodology_report_runtime.json` for runtime rules).
 
 These files are **not** a Hydra config group: they are loaded directly and are not
 overridden per experiment. Strictness is chosen per experiment via `protocol.rigor`
@@ -15,7 +20,7 @@ overridden per experiment. Strictness is chosen per experiment via `protocol.rig
 |---|---|
 | `README.md` | this guide |
 | `rules_<section>_<name>.yaml` | rules of one section of the methodology document, top-level key `rules` |
-| `rules_runtime_planned.yaml` | planned runtime rules (commented out, not active yet) |
+| `rules_runtime.yaml` | runtime rules evaluated from the actual data during the run |
 
 Before methodology rules are evaluated, `RuleValidator` loads all `rules_*.yaml` files
 through the Pydantic schemas in `rule_model.py`. The files are read in alphabetical order
@@ -29,9 +34,9 @@ new `rules_*.yaml` file, nothing else has to be registered.
 | `id` | yes | Unique id; prefix = category: `LEAK`, `SEL`, `GRP`, `PROT`, `STAT`, `ONL`, `MET`, `REP`, `EVAL`, `PRE` (preprocessing and its compatibility with the model) |
 | `title` | yes | Short name of the violation |
 | `description` | no | What is wrong when the rule fires (used as the finding text for `when` rules) |
-| `phase` | no | `static` (config, before the run; default) or `runtime` (data, during the run; not wired yet) |
+| `phase` | no | `static` (config, before the run; default) or `runtime` (data, during the run; requires `check`), see [Runtime rules](#runtime-rules) |
 | `certainty` | yes | `proven` or `suspected`: how reliable the detection is, see [Certainty](#certainty) |
-| `pipeline_modes` | no | Pipeline modes the rule is applied to (= experiment `mode`: `training`, `experiment`, `benchmark`); omitted = all modes |
+| `pipeline_modes` | no | Pipeline modes the rule is applied to (= experiment `mode`: `training`, `experiment`, `benchmark`); omitted = all modes. A runtime rule is also evaluated only in pipelines that call its checkpoint |
 | `when` | one of `when` / `check` | Declarative condition over the config (static rules only), see [Condition DSL](#condition-dsl-when) |
 | `check` | one of `when` / `check` | Name of a registered Python check, see [Python checks](#python-checks-check--params) |
 | `params` | no | Values passed to the Python check as `ctx.params`; only allowed with `check` |
@@ -134,8 +139,9 @@ Use `check` instead of `when` when the logic is too complex for the condition DS
 
 1. Write a function `(ctx: CheckContext) -> list[Finding]` in a module of
    `src/validation/methodology/checks/` (`static_checks.py`, `preprocessing_checks.py`,
-   `training_run_checks.py`; a new module must be imported in `checks/__init__.py`) and register it with
-   `@methodology_check("<name>")` (runtime checks: `phase=RulePhase.RUNTIME`).
+   `training_run_checks.py`, `runtime_checks.py`; a new module must be imported in `checks/__init__.py`)
+   and register it with `@methodology_check("<name>")`
+   (runtime checks: `@methodology_check("<name>", checkpoint=RuntimeCheckpoint.<CHECKPOINT>)`).
 2. Reference it from a rule with `check: <name>` and optional `params: {...}`.
 
 Experiment-mode checks in `training_run_checks.py` compare the experiment with `<run>/config.json`,
@@ -146,11 +152,12 @@ The function receives:
 
 - `ctx.config`: the validated `ExperimentConfig`,
 - `ctx.params`: the rule's `params` (thresholds, mappings, ...), so they can be tuned in YAML without changing code,
-- `ctx.data`: runtime data (`None` for static checks).
+- `ctx.data`: input data of the stage at the check's checkpoint (`None` for static checks).
 
 It returns a list of findings, each with its own `detail` and `location`; an empty list
 means the rule is satisfied. When the catalog is loaded, every `check` must be registered
-and its phase must match the rule's `phase`, otherwise loading fails.
+and its phase must match the rule's `phase` (a check registered with a `checkpoint` is a runtime check),
+otherwise loading fails.
 
 ```yaml
   - id: STAT-001
@@ -169,12 +176,90 @@ def few_subjects_for_cross_subject(ctx: CheckContext) -> list[Finding]:
     return [Finding(detail="Only 3 subject(s) selected ...", location="source.subject_ids")]
 ```
 
+## Runtime rules
+
+Runtime rules check what the config cannot show: the data actually loaded and actually split
+(e.g. `subject_ids: null`, the behaviour of a MOABB splitter, raw augmented copies).
+They live in `rules_runtime.yaml`, have `phase: runtime` and always use a Python `check`
+(the `when` DSL works on the config only).
+
+### Checkpoints
+
+A **checkpoint** is a point right before a pipeline stage; its checks receive that stage's input data
+as `ctx.data`. The data type is fixed per checkpoint, so the checkpoint belongs to the check (set at
+registration in `runtime_checks.py`), not to the YAML rule. A comment next to `check:` in the YAML says
+which checkpoint it is.
+
+| Checkpoint | Called right before | `ctx.data` | Pipelines |
+|---|---|---|---|
+| `before_split` | splitting | `EpochPreprocessedDTO` (all epochs) | training, benchmark |
+| `before_augmentation` | augmentation | `DatasetSplitDTO` (train / validation / test, or folds) | training, benchmark |
+| `before_evaluation` | evaluation | `TrainingEvaluationInputDTO`, `CrossValidationEvaluationInputDTO` or `ExperimentEvaluationInputDTO` | training, benchmark, experiment |
+
+Checkpoints are listed in `RuntimeCheckpoint` (`rule_model.py`). A new checkpoint = a new enum value,
+one `methodology_guard.check(...)` line in each pipeline that runs the stage, and a row in this table.
+Add a checkpoint only together with a rule that needs it.
+
+### How it runs
+
+```text
+main.py
+  static rules  -> methodology_report.json   (blocked -> run does not start)
+  RuntimeMethodologyGuard(validator, config) -> passed to the pipeline
+pipeline.run()
+  ... epoch preprocessing
+  guard.check(BEFORE_SPLIT, epochs)          -> split
+  guard.check(BEFORE_AUGMENTATION, split)    -> augmentation, export, training
+  guard.check(BEFORE_EVALUATION, eval_input) -> evaluation
+```
+
+At each checkpoint `RuntimeMethodologyGuard.check` (`runtime_methodology_guard.py`):
+
+1. evaluates only the runtime rules of that checkpoint (`MethodologyValidator.validate_runtime`),
+   with the same `pipeline_modes`, rigor and severity handling as static rules;
+2. adds the results to one runtime report of the run and saves it to `methodology_report_runtime.json`
+   (each violation records its `checkpoint`; `checkpoints` lists the checkpoints reached);
+3. raises `MethodologyViolationError` if a violation has the action `error`; `main.py` logs it and the run
+   stops before the next stage. The report saved in step 2 contains all findings up to that point.
+
+At rigor `none` the guard is disabled: nothing is evaluated and no runtime report is written.
+
+### Provenance
+
+Runtime checks can use the provenance kept on every `RecordingDTO`: `dataset_name`, `subject_id`,
+`session_id`, `run_id`, and the epoch labels (`metadata["labels"]` after the split, otherwise
+MNE epoch events). Ids are compared as text. Raw augmented copies (session id
+`<session>_<copy>raw_augmented`) count as their original session.
+There is **no trial id per epoch**, so trial-level rules (windows of one trial in train and test)
+are not possible yet.
+
+### Current runtime rules
+
+| Rule | Checkpoint | Check | What it finds |
+|---|---|---|---|
+| `PROT-102` | `before_split` | `enough_groups_in_data` | fewer subjects (cross-subject) or fewer sessions of a subject (cross-session) in the loaded data than the protocol needs |
+| `PROT-101` | `before_augmentation` | `groups_disjoint_for_protocol` | a subject (cross-subject), subject+session (cross-session) or dataset (cross-dataset) in both training data (train + validation) and test data, per split or per fold; within-session / within-subject are not checked |
+| `EVAL-101` | `before_evaluation` | `single_class_test_data` | test data (or a fold's test data) with only one class; unlabelled experiment data are skipped |
+
+### Writing a runtime check
+
+```python
+@methodology_check("groups_disjoint_for_protocol", checkpoint=RuntimeCheckpoint.BEFORE_AUGMENTATION)
+def groups_disjoint_for_protocol(ctx: CheckContext) -> list[Finding]:
+    split = require_checkpoint_data(ctx, DatasetSplitDTO)   # TypeError on unexpected data
+    ...
+    return [Finding(detail="...", location="fold 2.test")]
+```
+
+`location` names the data, not a config path (`split.test`, `fold 2.test`, `data.subject_id`).
+
 ## Adding a rule (checklist)
 
 1. Pick the `rules_*.yaml` file of the matching section (or create a new one).
 2. Choose a unique `id` with the category prefix.
 3. Decide `certainty` using the decision question above.
-4. Use `when` if a config condition is enough, otherwise write a Python check.
+4. Use `when` if a config condition is enough, otherwise write a Python check. A rule that needs the
+   actual data is a runtime rule (`phase: runtime`, check with a checkpoint, file `rules_runtime.yaml`).
 5. Restrict `pipeline_modes` if the rule makes sense only for some modes.
 6. Override `severity` only if the defaults do not fit.
 7. Fill in `description`, `impact` and `remediation` so the report is actionable.
