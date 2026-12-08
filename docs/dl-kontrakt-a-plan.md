@@ -2,6 +2,25 @@
 
 Datum zápisu: 2026-11-03. Stav: přímý vstup train/val do traineru po merge splitteru; předchozí převod byl odstraněn.
 
+## Statická kompatibilita konfigurace pipeline (2026-12-08)
+
+- [x] Přesunout kontroly kompatibility modelu a traineru, EEGNetu a splitteru, režimu a ukládání artefaktů z
+  `ExperimentConfig` do deklarativních pravidel `PROT-003` až `PROT-005`. Blokují před sestavením pipeline při každém
+  zapnutém stupni přísnosti. Při `protocol.rigor: none` se katalog nevyhodnocuje.
+- [x] Ověřit 312 pytest testů, Ruff včetně E501, formátování a cílené mypy pro `ExperimentConfig`. Ověřit přes CLI,
+  že EEGNet benchmark při `exploratory` skončí na `PROT-004` se statickým reportem.
+
+## Metodologické kontroly EEGNetu (2026-12-08)
+
+- [x] Přidat `SEL-101` pro dominanci jedné třídy ve val při výběru epochy podle accuracy. Výchozí hranice je 80 %.
+- [x] Přidat `EVAL-102` pro chybějící trénovací třídy v testu s více třídami. Test s jedinou třídou řeší `EVAL-101`.
+  Obě nová pravidla běží před augmentací a při `standard` a `publication` mají závažnost `warn`.
+- [x] Odmítnout režim `benchmark` s EEGNetem a konfigurace bez explicitního train a val při validaci konfigurace.
+  Odstranit zastaralé `SEL-001`. Zachovat stávající varování traineru o třídách chybějících ve val.
+- [x] Nastavit deterministické algoritmy nezávisle na volitelném seedu. Při chybějícím seedu trainer vypíše varování.
+- [x] Ověřit 302 pytest testů, Ruff včetně E501 a kontrolu formátování. Cílené mypy hlásí jedinou chybu kvůli
+  chybějícím typovým stubům MNE u stávajícího importu.
+
 ## Síťový fallback integračního workflow (2026-11-21)
 
 - [x] Před MOABB smoke testy připravit raw soubory podle všech MOABB smoke konfigurací.

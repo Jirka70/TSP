@@ -11,6 +11,7 @@ so trial-level checks (windows of one trial in train and test) are not possible 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypeVar
@@ -116,6 +117,60 @@ def groups_disjoint_for_protocol(ctx: CheckContext) -> list[Finding]:
             )
         )
     return findings
+
+
+@methodology_check("eegnet_validation_class_imbalance", checkpoint=RuntimeCheckpoint.BEFORE_AUGMENTATION)
+def eegnet_validation_class_imbalance(ctx: CheckContext) -> list[Finding]:
+    """Flag majority-class dominance when EEGNet selects an epoch using validation accuracy."""
+    model_configuration = ctx.config.model
+    if model_configuration.backend != "eegnet" or model_configuration.training.epochs <= 1:
+        return []
+
+    split = require_checkpoint_data(ctx, DatasetSplitDTO)
+    class_counts = count_partition_classes(split.validation)
+    if not class_counts:
+        return []
+
+    majority_fraction = max(class_counts.values()) / sum(class_counts.values())
+    min_majority_fraction = float(ctx.params.get("min_majority_fraction", 0.80))
+    if majority_fraction < min_majority_fraction:
+        return []
+
+    class_count_details = ", ".join(f"{label}={count}" for label, count in sorted(class_counts.items()))
+    return [
+        Finding(
+            detail=(
+                f"Validation class counts are {class_count_details}. Always predicting the most frequent class "
+                f"would give {majority_fraction:.1%} validation accuracy. "
+                "EEGNet uses accuracy to select the best epoch."
+            ),
+            location="split.validation",
+        )
+    ]
+
+
+@methodology_check("eegnet_test_missing_training_classes", checkpoint=RuntimeCheckpoint.BEFORE_AUGMENTATION)
+def eegnet_test_missing_training_classes(ctx: CheckContext) -> list[Finding]:
+    """Report training classes absent from a labelled, multiclass EEGNet test partition."""
+    if ctx.config.model.backend != "eegnet":
+        return []
+
+    split = require_checkpoint_data(ctx, DatasetSplitDTO)
+    test_class_counts = count_partition_classes(split.test)
+    if len(test_class_counts) < 2:
+        return []
+
+    training_class_counts = count_partition_classes(split.train)
+    missing_classes = training_class_counts.keys() - test_class_counts.keys()
+    if not missing_classes:
+        return []
+
+    return [
+        Finding(
+            detail=f"Test data have no examples for training classes {sorted(missing_classes)}.",
+            location="split.test",
+        )
+    ]
 
 
 @methodology_check("single_class_test_data", checkpoint=RuntimeCheckpoint.BEFORE_EVALUATION)
@@ -279,6 +334,20 @@ def collect_classes(recordings: Sequence[RecordingDTO]) -> set[str] | None:
     if not has_labels:
         return None
     return classes
+
+
+def count_partition_classes(partition: EpochPreprocessedDTO | None) -> Counter[int]:
+    """Count integer class labels when every recording in the partition is labelled."""
+    class_counts: Counter[int] = Counter()
+    for recording in recordings_of(partition):
+        labels = recording_labels(recording)
+        if labels is None:
+            return Counter()
+        if labels.ndim != 1 or labels.dtype.kind not in "iu":
+            return Counter()
+        class_labels, counts = np.unique(labels, return_counts=True)
+        class_counts.update({int(label): int(count) for label, count in zip(class_labels, counts)})
+    return class_counts
 
 
 def recording_labels(recording: RecordingDTO) -> np.ndarray | None:

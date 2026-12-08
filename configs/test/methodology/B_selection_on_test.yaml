@@ -1,6 +1,6 @@
 # @package _global_
-# Methodology demonstration scenario B (BCI Competition IV-2a, cross-session).
-# EEGNet fold trainer selects the best epoch on the test fold; expected: SEL-001 (blocked).
+# EEGNet benchmark configuration for the cross-session dataset.
+# PROT-004 rejects this mode because EEGNet requires explicit train and validation sets.
 
 defaults:
   - /config
