@@ -1,4 +1,4 @@
-"""Demonstration scenarios B-F from the methodology document (section 10); scenario A (CSP) was removed."""
+"""Methodology demonstration scenarios C–F from section 10."""
 
 from pathlib import Path
 
@@ -31,7 +31,6 @@ def _actions(config: ExperimentConfig, rigor: RigorLevel | None = None) -> dict[
 @pytest.mark.parametrize(
     ("scenario", "rule_id", "action_at_standard"),
     [
-        ("B_selection_on_test", "SEL-001", RuleAction.ERROR),
         ("C_augmentation_before_split", "LEAK-002", RuleAction.ERROR),
         ("D_random_split_cross_subject", "PROT-001", RuleAction.ERROR),
         ("E_non_causal_online", "ONL-001", RuleAction.WARN),
@@ -84,7 +83,7 @@ def test_rigor_is_taken_from_protocol() -> None:
 
 @pytest.mark.parametrize(
     "scenario",
-    ["B_selection_on_test", "C_augmentation_before_split", "D_random_split_cross_subject", "E_non_causal_online"],
+    ["C_augmentation_before_split", "D_random_split_cross_subject", "E_non_causal_online"],
 )
 def test_rigor_none_evaluates_no_rule(scenario: str) -> None:
     config = _load(f"test/methodology/{scenario}", ["protocol.rigor=none"])

@@ -101,6 +101,7 @@ def test_final_eegnet_smoke_configuration_uses_direct_splits(source_name: str) -
     assert configuration.split.backend == "general"
     assert "fold_training" not in configuration.model
     assert EEGNetConfig.model_validate(dict(configuration.model)).backend == "eegnet"
+    assert ExperimentConfig.model_validate(configuration).model.backend == "eegnet"
 
 
 @pytest.mark.parametrize(

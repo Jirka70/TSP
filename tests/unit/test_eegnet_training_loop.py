@@ -10,6 +10,7 @@ from torch import nn
 
 from src.impl.model.deep_learning.eegnet.model.eegnet_model import EEGNetModel
 from src.impl.model.deep_learning.eegnet.trainer.eegnet_training_loop import EEGNetTrainingLoop
+from src.impl.model.deep_learning.reproducibility.set_torch_seed import set_torch_seed
 from src.pipeline_logging.pipeline_logger import PipelineLogger
 from src.types.dto.model.learning_dataset import LearningDataset
 from tests.unit.eegnet_numerical_fixtures import create_eegnet_model
@@ -98,6 +99,20 @@ def test_records_each_validation_accuracy_without_fold_metrics() -> None:
 
     assert model.history.validation_metrics == {"validation_accuracy": [first_accuracy, second_accuracy]}
     assert model.history.validation_loss == [first_loss, second_loss]
+
+
+def test_deterministic_algorithms_can_be_enabled_without_a_seed() -> None:
+    with (
+        torch.backends.cudnn.flags(benchmark=True, deterministic=False),
+        patch.object(torch, "use_deterministic_algorithms") as configure_algorithms,
+        patch.object(torch, "manual_seed") as seed_generator,
+    ):
+        set_torch_seed(None, deterministic=True)
+
+        assert torch.backends.cudnn.deterministic
+        assert not torch.backends.cudnn.benchmark
+        configure_algorithms.assert_called_once_with(True, warn_only=True)
+        seed_generator.assert_not_called()
 
 
 def _copy_parameter_gradients(model: EEGNetModel) -> list[torch.Tensor]:

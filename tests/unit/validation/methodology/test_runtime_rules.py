@@ -28,14 +28,28 @@ def load_config(
     scheme: EvaluationScheme,
     output_dir: Path,
     rigor: RigorLevel = RigorLevel.STANDARD,
+    *,
+    config_name: str = "test/methodology/F_correct_cross_session",
+    overrides: list[str] | None = None,
 ) -> ExperimentConfig:
     with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base=None):
-        hydra_config = compose(config_name="test/methodology/F_correct_cross_session")
+        hydra_config = compose(config_name=config_name, overrides=overrides)
     validation_result = ExperimentConfigValidator().validate(hydra_config)
     assert validation_result.is_valid
     config = validation_result.config
     protocol = config.protocol.model_copy(update={"evaluation_scheme": scheme, "rigor": rigor})
     return config.model_copy(update={"protocol": protocol, "output_dir": str(output_dir)})
+
+
+@pytest.fixture
+def eegnet_config(tmp_path: Path) -> ExperimentConfig:
+    return load_config(
+        EvaluationScheme.WITHIN_SESSION,
+        tmp_path,
+        RigorLevel.PUBLICATION,
+        config_name="test/smoke/synthetic/training_dl_final_only",
+        overrides=["model.n_classes=3"],
+    )
 
 
 def recording(subject: int, session: str = "0train", labels: list[int] | None = None) -> RecordingDTO:
@@ -77,7 +91,9 @@ def test_runtime_rules_are_bound_to_checkpoints() -> None:
     assert checkpoint_by_rule == {
         "PROT-102": RuntimeCheckpoint.BEFORE_SPLIT,
         "PROT-101": RuntimeCheckpoint.BEFORE_AUGMENTATION,
+        "SEL-101": RuntimeCheckpoint.BEFORE_AUGMENTATION,
         "EVAL-101": RuntimeCheckpoint.BEFORE_EVALUATION,
+        "EVAL-102": RuntimeCheckpoint.BEFORE_AUGMENTATION,
     }
 
 
@@ -140,6 +156,87 @@ def test_within_session_scheme_is_not_checked_for_shared_groups(tmp_path: Path) 
     config = load_config(EvaluationScheme.WITHIN_SESSION, tmp_path)
     split = DatasetSplitDTO(train=epochs(recording(1)), test=epochs(recording(1)))
 
+    assert violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split) == {}
+
+
+@pytest.mark.parametrize("majority_count", [79, 80, 100])
+def test_eegnet_validation_majority_threshold(eegnet_config: ExperimentConfig, majority_count: int) -> None:
+    second_recording_labels = [0] * (majority_count - 40) + [1] * (100 - majority_count)
+    validation = epochs(recording(1, labels=[0] * 40), recording(2, labels=second_recording_labels))
+    report = MethodologyValidator.from_file().validate_runtime(
+        eegnet_config, RuntimeCheckpoint.BEFORE_AUGMENTATION, DatasetSplitDTO(validation=validation)
+    )
+
+    assert report.is_valid
+    if majority_count == 79:
+        assert report.violations == []
+        return
+    (violation,) = report.violations
+    assert violation.rule.id == "SEL-101"
+    assert violation.action == RuleAction.WARN
+    assert violation.location == "split.validation"
+    assert f"0={majority_count}" in violation.detail
+    assert f"{majority_count}.0% validation accuracy" in violation.detail
+
+
+def test_eegnet_validation_threshold_can_be_changed_in_yaml(eegnet_config: ExperimentConfig, tmp_path: Path) -> None:
+    rules_path = tmp_path / "rules_runtime.yaml"
+    rules = (DEFAULT_RULES_PATH / rules_path.name).read_text(encoding="utf-8")
+    rules_path.write_text(rules.replace("min_majority_fraction: 0.80", "min_majority_fraction: 0.75"), encoding="utf-8")
+    split = DatasetSplitDTO(validation=epochs(recording(1, labels=[0] * 79 + [1] * 21)))
+
+    report = MethodologyValidator.from_file(rules_path).validate_runtime(
+        eegnet_config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split
+    )
+    assert [violation.rule.id for violation in report.violations] == ["SEL-101"]
+
+
+def test_eegnet_validation_imbalance_does_not_apply_to_a_single_epoch(tmp_path: Path) -> None:
+    config = load_config(
+        EvaluationScheme.WITHIN_SESSION,
+        tmp_path,
+        config_name="test/smoke/synthetic/training_dl_final_only",
+        overrides=["model.training.epochs=1"],
+    )
+    split = DatasetSplitDTO(validation=epochs(recording(1, labels=[0])))
+    assert violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split) == {}
+
+
+def test_eegnet_validation_imbalance_skips_incomplete_labels(eegnet_config: ExperimentConfig) -> None:
+    split = DatasetSplitDTO(validation=epochs(recording(1, labels=[0]), recording(2)))
+    assert violations_at(eegnet_config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split) == {}
+
+
+@pytest.mark.parametrize("test_labels", [[3, 7], [3, 7, 9], [3], None])
+def test_eegnet_reports_missing_classes_for_multiclass_test_data(
+    eegnet_config: ExperimentConfig, test_labels: list[int] | None
+) -> None:
+    split = DatasetSplitDTO(
+        train=epochs(recording(1, labels=[3, 7, 9])),
+        test=epochs(recording(2, labels=test_labels)),
+    )
+    report = MethodologyValidator.from_file().validate_runtime(
+        eegnet_config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split
+    )
+
+    assert report.is_valid
+    if test_labels != [3, 7]:
+        assert report.violations == []
+        return
+    (violation,) = report.violations
+    assert violation.rule.id == "EVAL-102"
+    assert violation.action == RuleAction.WARN
+    assert violation.location == "split.test"
+    assert "training classes [9]" in violation.detail
+
+
+def test_eegnet_rules_skip_sklearn_training(tmp_path: Path) -> None:
+    config = load_config(EvaluationScheme.WITHIN_SESSION, tmp_path, config_name="test/smoke/synthetic/training_ml")
+    split = DatasetSplitDTO(
+        train=epochs(recording(1, labels=[3, 7, 9])),
+        validation=epochs(recording(2, labels=[3])),
+        test=epochs(recording(3, labels=[3, 7])),
+    )
     assert violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split) == {}
 
 

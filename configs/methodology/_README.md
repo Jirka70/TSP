@@ -243,7 +243,13 @@ are not possible yet.
 |---|---|---|---|
 | `PROT-102` | `before_split` | `enough_groups_in_data` | fewer subjects (cross-subject) or fewer sessions of a subject (cross-session) in the loaded data than the protocol needs |
 | `PROT-101` | `before_augmentation` | `groups_disjoint_for_protocol` | a subject (cross-subject), subject+session (cross-session) or dataset (cross-dataset) in both training data (train + validation) and test data, per split or per fold; within-session / within-subject are not checked |
+| `SEL-101` | `before_augmentation` | `eegnet_validation_class_imbalance` | one class accounts for at least 80% of validation windows by default when EEGNet selects a checkpoint across epochs |
+| `EVAL-102` | `before_augmentation` | `eegnet_test_missing_training_classes` | an EEGNet test partition with multiple classes omits classes represented in train |
 | `EVAL-101` | `before_evaluation` | `single_class_test_data` | test data (or a fold's test data) with only one class; unlabelled experiment data are skipped |
+
+`SEL-101` reports class counts and the majority-class accuracy baseline. Set the threshold with
+`params.min_majority_fraction` in `rules_runtime.yaml`. `EVAL-102` lists untested training class IDs.
+Both rules report findings at `info` for exploratory runs and `warn` for standard and publication runs.
 
 ### Writing a runtime check
 

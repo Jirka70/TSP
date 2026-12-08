@@ -7,17 +7,6 @@
 
 rules:
 
-  - id: SEL-001
-    title: Model selection on the test fold
-    description: "In benchmark mode the EEGNet fold trainer uses each fold's test data as validation data and keeps the epoch with the best test accuracy."
-    certainty: proven
-    pipeline_modes: [ benchmark ]
-    when:
-      path: model.backend
-      eq: eegnet
-    impact: Reported fold scores are selected on the test fold and are optimistically biased.
-    remediation: Use an inner validation split (or nested CV) for early stopping / best-epoch selection.
-
   - id: EVAL-001
     title: No independent test set
     description: "Training mode with split.ratios.test = 0; the final model has no independent performance estimate."

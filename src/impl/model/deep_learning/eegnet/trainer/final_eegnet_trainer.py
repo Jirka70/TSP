@@ -46,8 +46,10 @@ class FinalEEGNetTrainer(IFinalTrainer):
         )
 
         seed = configuration.training.random_state
-        if seed is not None:
-            set_torch_seed(seed, configuration.training.deterministic)
+        set_torch_seed(seed, configuration.training.deterministic)
+        if seed is None:
+            logger.warning("EEGNet training has no fixed random seed.")
+        else:
             logger.info(f"Applied training seed={seed}", VerbosityLevel.TRACE)
 
         input_shape = training_dataset.x.shape

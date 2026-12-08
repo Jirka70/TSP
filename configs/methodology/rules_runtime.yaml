@@ -29,6 +29,28 @@ rules:
     impact: The test data are not new for the declared scheme (same subject / session / dataset seen in training or validation); the score is optimistic.
     remediation: Use a split matching protocol.evaluation_scheme (e.g. split=cross_validation/moabb_cross_subject) and no raw augmentation before the split.
 
+  - id: SEL-101
+    title: EEGNet selects the best epoch by accuracy on imbalanced validation data
+    phase: runtime
+    certainty: suspected
+    pipeline_modes: [ training ]
+    check: eegnet_validation_class_imbalance   # checkpoint: before_augmentation
+    params:
+      min_majority_fraction: 0.80
+    severity: { exploratory: info, standard: warn, publication: warn }
+    impact: Validation accuracy can favor checkpoints that perform poorly on rarer classes.
+    remediation: Review class coverage and balance in the validation split.
+
+  - id: EVAL-102
+    title: EEGNet test data omit training classes
+    phase: runtime
+    certainty: suspected
+    pipeline_modes: [ training ]
+    check: eegnet_test_missing_training_classes   # checkpoint: before_augmentation
+    severity: { exploratory: info, standard: warn, publication: warn }
+    impact: Final test metrics cannot assess performance on the omitted training classes.
+    remediation: Include test examples for every class the model is expected to classify.
+
   - id: EVAL-101
     title: Test data contain a single class
     phase: runtime
