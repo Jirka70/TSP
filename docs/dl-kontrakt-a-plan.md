@@ -2,6 +2,14 @@
 
 Datum zápisu: 2026-11-03. Stav: přímý vstup train/val do traineru po merge splitteru; předchozí převod byl odstraněn.
 
+## Statická kompatibilita konfigurace pipeline (2026-12-08)
+
+- [x] Přesunout kontroly kompatibility modelu a traineru, EEGNetu a splitteru, režimu a ukládání artefaktů z
+  `ExperimentConfig` do deklarativních pravidel `PROT-003` až `PROT-005`. Blokují před sestavením pipeline při každém
+  zapnutém stupni přísnosti. Při `protocol.rigor: none` se katalog nevyhodnocuje.
+- [x] Ověřit 312 pytest testů, Ruff včetně E501, formátování a cílené mypy pro `ExperimentConfig`. Ověřit přes CLI,
+  že EEGNet benchmark při `exploratory` skončí na `PROT-004` se statickým reportem.
+
 ## Síťový fallback integračního workflow (2026-11-21)
 
 - [x] Před MOABB smoke testy připravit raw soubory podle všech MOABB smoke konfigurací.

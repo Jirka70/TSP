@@ -1,0 +1,50 @@
+# Cross-stage compatibility checks on the validated experiment configuration.
+
+rules:
+  - id: PROT-003
+    title: Model and final trainer are incompatible
+    description: The EEGNet final trainer must be paired with the eegnet model name, and other model names require the sklearn final trainer.
+    certainty: proven
+    when:
+      any:
+        - all:
+            - { path: model.model_name, eq: eegnet }
+            - { path: final_trainer.backend, ne: eegnet }
+        - all:
+            - { path: model.model_name, ne: eegnet }
+            - { path: final_trainer.backend, eq: eegnet }
+    severity: { exploratory: error, standard: error, publication: error }
+    remediation: Select the final trainer matching the configured model.
+
+  - id: PROT-004
+    title: EEGNet requires explicit train and validation sets
+    description: EEGNet supports final training with an enabled general splitter and ratios that can produce train and validation sets.
+    certainty: proven
+    pipeline_modes: [ training, benchmark ]
+    when:
+      all:
+        - { path: model.backend, eq: eegnet }
+        - any:
+            - { path: mode, eq: benchmark }
+            - { path: split.backend, ne: general }
+            - { path: split.enabled, eq: false }
+            - { path: split.ratios.train, eq: 0.0 }
+            - { path: split.ratios.validation, in: [ 0.0, 1.0 ] }
+            - { path: split.ratios.test, eq: 1.0 }
+    severity: { exploratory: error, standard: error, publication: error }
+    remediation: Use training mode with the enabled general splitter and reserve data for both train and validation.
+
+  - id: PROT-005
+    title: Artifact saver is incompatible with the pipeline mode
+    description: Training mode requires the default artifact saver and experiment mode requires the experiment artifact saver.
+    certainty: proven
+    when:
+      any:
+        - all:
+            - { path: mode, eq: training }
+            - { path: save_artifacts.backend, ne: default }
+        - all:
+            - { path: mode, eq: experiment }
+            - { path: save_artifacts.backend, ne: experiment }
+    severity: { exploratory: error, standard: error, publication: error }
+    remediation: Use save_artifacts=default for training or save_artifacts=experiment for experiment mode.

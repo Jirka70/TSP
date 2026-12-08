@@ -14,6 +14,10 @@ These files are **not** a Hydra config group: they are loaded directly and are n
 overridden per experiment. Strictness is chosen per experiment via `protocol.rigor`
 (`exploratory | standard | publication`).
 
+Pipeline compatibility rules `PROT-003` through `PROT-005` check the model and final trainer,
+the EEGNet split and mode, and the artifact saver and mode. They block the run at every enabled
+rigor level. `protocol.rigor: none` skips these rules along with the rest of the catalog.
+
 ## Folder layout
 
 | File | Content |

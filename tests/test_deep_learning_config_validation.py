@@ -5,8 +5,12 @@ import yaml
 from hydra import compose, initialize_config_dir
 from pydantic import ValidationError
 
+from src.types.dto.config.experiment_config import ExperimentConfig
 from src.types.dto.config.model.model_config import EEGNetConfig
 from src.types.dto.config.model.training_config import TrainingConfig
+from src.types.dto.config.protocol_config import RigorLevel
+from src.validation.methodology.methodology_validator import MethodologyValidator
+from src.validation.methodology.rule_model import RuleAction
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -97,3 +101,70 @@ def test_final_eegnet_smoke_configuration_uses_direct_splits(source_name: str) -
     assert configuration.split.backend == "general"
     assert "fold_training" not in configuration.model
     assert EEGNetConfig.model_validate(dict(configuration.model)).backend == "eegnet"
+
+
+@pytest.mark.parametrize(
+    ("config_name", "overrides", "rule_id"),
+    [
+        ("test/methodology/B_selection_on_test", [], "PROT-004"),
+        ("test/methodology/B_selection_on_test", ["mode=training"], "PROT-004"),
+        ("test/smoke/synthetic/training_dl_final_only", ["split.enabled=false"], "PROT-004"),
+        (
+            "test/smoke/synthetic/training_dl_final_only",
+            ["split.ratios.validation=0", "split.ratios.train=0.8"],
+            "PROT-004",
+        ),
+        (
+            "test/smoke/synthetic/training_dl_final_only",
+            ["split.ratios.train=0", "split.ratios.test=0.9"],
+            "PROT-004",
+        ),
+        (
+            "test/smoke/synthetic/training_dl_final_only",
+            ["split.ratios.train=0.001", "split.ratios.validation=1", "split.ratios.test=0"],
+            "PROT-004",
+        ),
+        (
+            "test/smoke/synthetic/training_dl_final_only",
+            ["split.ratios.train=0.001", "split.ratios.validation=0.001", "split.ratios.test=1"],
+            "PROT-004",
+        ),
+        ("test/smoke/synthetic/training_dl_final_only", ["final_trainer.backend=sklearn"], "PROT-003"),
+        ("test/smoke/synthetic/training_ml", ["final_trainer.backend=eegnet"], "PROT-003"),
+        ("test/smoke/synthetic/training_dl_final_only", ["save_artifacts.backend=experiment"], "PROT-005"),
+        ("test/smoke/synthetic/training_ml", ["mode=experiment"], "PROT-005"),
+    ],
+)
+def test_pipeline_methodology_rules_reject_incompatible_settings(
+    config_name: str, overrides: list[str], rule_id: str
+) -> None:
+    with initialize_config_dir(config_dir=str(PROJECT_ROOT / "configs"), version_base=None):
+        raw_configuration = compose(config_name=config_name, overrides=overrides)
+    configuration = ExperimentConfig.model_validate(raw_configuration)
+
+    for rigor in (RigorLevel.EXPLORATORY, RigorLevel.STANDARD, RigorLevel.PUBLICATION):
+        report = MethodologyValidator.from_file(rigor=rigor).validate(configuration)
+        violations = {violation.rule.id: violation.action for violation in report.violations}
+        assert violations[rule_id] == RuleAction.ERROR
+        assert not report.is_valid
+
+    disabled_report = MethodologyValidator.from_file(rigor=RigorLevel.NONE).validate(configuration)
+    assert disabled_report.violations == []
+
+
+@pytest.mark.parametrize(
+    ("config_name", "overrides"),
+    [
+        ("test/smoke/synthetic/training_dl_final_only", []),
+        ("test/smoke/synthetic/training_ml", []),
+        ("test/smoke/synthetic/training_ml", ["mode=experiment", "save_artifacts.backend=experiment"]),
+        ("test/methodology/F_correct_cross_session", ["save_artifacts.backend=experiment"]),
+    ],
+)
+def test_pipeline_methodology_rules_accept_compatible_settings(config_name: str, overrides: list[str]) -> None:
+    with initialize_config_dir(config_dir=str(PROJECT_ROOT / "configs"), version_base=None):
+        raw_configuration = compose(config_name=config_name, overrides=overrides)
+    configuration = ExperimentConfig.model_validate(raw_configuration)
+    report = MethodologyValidator.from_file().validate(configuration)
+
+    assert {"PROT-003", "PROT-004", "PROT-005"}.isdisjoint(violation.rule.id for violation in report.violations)

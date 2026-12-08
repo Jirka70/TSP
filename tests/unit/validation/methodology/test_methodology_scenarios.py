@@ -47,7 +47,7 @@ def test_faulty_scenario_is_detected(scenario: str, rule_id: str, action_at_stan
 
 @pytest.mark.parametrize(
     "scenario",
-    ["B_selection_on_test", "C_augmentation_before_split", "D_random_split_cross_subject"],
+    ["C_augmentation_before_split", "D_random_split_cross_subject"],
 )
 def test_blocking_scenarios_block_at_standard_but_not_at_exploratory(scenario: str) -> None:
     config = _load(f"test/methodology/{scenario}")
