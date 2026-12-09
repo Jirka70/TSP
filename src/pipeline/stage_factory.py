@@ -82,7 +82,6 @@ class StageFactory:
         StageType.PARADIGM: {"default": ParadigmPreprocessor},
         StageType.EPOCH_PREPROCESSING: {"default": EpochPreprocessor},
         StageType.SPLIT: {
-            "basic": GeneralSplitter,
             "general": GeneralSplitter,
             "moabb_within_session": MoabbSplitter,
             "moabb_within_subject": MoabbSplitter,

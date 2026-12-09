@@ -65,7 +65,7 @@ class MoabbWithinSessionSplit(BaseModel):
         cv_class: The scikit-learn cross-validation class (e.g., StratifiedKFold).
     """
 
-    target: str = Field(alias="_target_")
+    target: Literal["moabb.evaluations.WithinSessionSplitter"] = Field(alias="_target_")
     random_state: int | None = Field(default=None, ge=0)
     n_folds: int = Field(ge=2)
     shuffle: bool = True
@@ -91,7 +91,7 @@ class MoabbWithinSubjectSplit(BaseModel):
         cv_class: The scikit-learn cross-validation class (e.g., StratifiedKFold).
     """
 
-    target: str = Field(alias="_target_")
+    target: Literal["moabb.evaluations.WithinSubjectSplitter"] = Field(alias="_target_")
     random_state: int | None = Field(default=None, ge=0)
     n_folds: int = Field(ge=2)
     shuffle: bool = True
@@ -115,7 +115,7 @@ class MoabbCrossSubjectSplit(BaseModel):
         cv_class: The scikit-learn cross-validation class (e.g., LeaveOneGroupOut).
     """
 
-    target: str = Field(alias="_target_")
+    target: Literal["moabb.evaluations.CrossSubjectSplitter"] = Field(alias="_target_")
     random_state: int = Field(ge=0)
     cv_class: Any
 
@@ -131,7 +131,7 @@ class MoabbCrossSessionSplit(BaseModel):
         shuffle: Whether to shuffle before splitting.
     """
 
-    target: str = Field(alias="_target_")
+    target: Literal["moabb.evaluations.CrossSessionSplitter"] = Field(alias="_target_")
     random_state: int | None = Field(default=None, ge=0)
     cv_class: Any | None = None
     shuffle: bool = True
@@ -144,7 +144,9 @@ class MoabbCrossSessionSplit(BaseModel):
         is_leave_one_group_out = not self.cv_class or "LeaveOneGroupOut" in cv
 
         if self.shuffle and is_leave_one_group_out:
-            raise ValueError("Shuffling is not supported for LeaveOneGroupOut in CrossSessionSplitter. Set shuffle=False or use a different cv_class (e.g., GroupShuffleSplit).")
+            raise ValueError(
+                "Shuffling is not supported for LeaveOneGroupOut in CrossSessionSplitter. Set shuffle=False or use a different cv_class (e.g., GroupShuffleSplit)."
+            )
 
         if not self.shuffle and self.random_state is not None:
             raise ValueError("random_state must be Null if shuffle is False (scikit-learn requirement).")
