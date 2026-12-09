@@ -1,5 +1,6 @@
 """Extract and validate each recording before concatenating any epochs."""
 
+import mne
 import numpy
 from numpy.typing import NDArray
 from pydantic import ValidationError
@@ -9,6 +10,7 @@ from src.impl.model.deep_learning.validation.array_validation import (
     convert_to_array,
 )
 from src.impl.model.deep_learning.validation.input_schemas import ValidatedRecording
+from src.impl.model.util.extract.brain_channel_signal import get_brain_channel_signal
 from src.types.dto.epoch_preprocessing.epoch_preprocessed_dto import EpochPreprocessedDTO
 from src.types.dto.load.recording import RecordingDTO
 
@@ -66,7 +68,10 @@ def _extract_signal_and_labels(recording: RecordingDTO) -> tuple[NDArray[numpy.g
 def _extract_epoch_container_signal_and_labels(
     recording: RecordingDTO,
 ) -> tuple[NDArray[numpy.generic], NDArray[numpy.generic]]:
-    signal = recording.data.get_data(copy=False)
+    if isinstance(recording.data, mne.BaseEpochs):
+        signal = get_brain_channel_signal(recording.data)
+    else:
+        signal = recording.data.get_data(copy=False)
     labels = recording.data.events[:, -1]
     if "labels" not in recording.metadata:
         return convert_to_array(signal), convert_to_array(labels)

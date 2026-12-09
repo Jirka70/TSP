@@ -2,13 +2,17 @@
 
 import logging
 
-import mne
 import numpy as np
 import pandas as pd
 
+from src.impl.split.splitter_extraction import (
+    extract_recording_signal_and_labels,
+    unpack_group_identifiers,
+)
 from src.pipeline.context.run_context import RunContext
 from src.pipeline.contracts.step_result import StepResult
 from src.types.dto.epoch_preprocessing.epoch_preprocessed_dto import EpochPreprocessedDTO
+from src.types.dto.load.recording import RecordingDTO
 from src.types.dto.split.dataset_split_dto import DatasetSplitDTO
 from src.types.dto.split.split_input_dto import SplitInputDTO
 from src.types.interfaces.splitter import ISplitter
@@ -52,33 +56,11 @@ class GeneralSplitter(ISplitter):
         all_metadata = []
 
         for rec in recordings:
-            signal = rec.data
-            labels = None
-            metadata = rec.metadata.copy() if isinstance(rec.metadata, dict) else {}
-
-            # 1. Attempt to extract labels from metadata
-            if "labels" in metadata:
-                labels = np.array(metadata["labels"])
-
-            # 2. Extract labels and data from MNE Epochs
-            elif isinstance(signal, mne.BaseEpochs):
-                labels = signal.events[:, -1]
-                metadata.setdefault("sfreq", float(signal.info["sfreq"]))
-                metadata.setdefault("channel_names", list(signal.ch_names))
-                metadata.setdefault("n_channels", len(signal.ch_names))
-                signal = signal.get_data()
-
-            # Final safety check for labels
-            if labels is None:
-                log.error(f"No labels found for recording {rec.subject_id}. BasicSplitter requires labels for partitioning.")
-                raise ValueError(f"No labels found for recording {rec.subject_id}. BasicSplitter requires labels for partitioning.")
-
-            # Standardize channel names to 'channel_names'
-            if "ch_names" in metadata and "channel_names" not in metadata:
-                metadata["channel_names"] = metadata.pop("ch_names")
-            elif "ch_names" in metadata:
-                metadata.pop("ch_names", None)
-
+            try:
+                signal, labels, metadata = extract_recording_signal_and_labels(rec, "BasicSplitter")
+            except ValueError as error:
+                log.error(str(error))
+                raise
             all_signals.append(signal)
             all_labels.append(labels)
 
@@ -133,16 +115,10 @@ class GeneralSplitter(ISplitter):
         if "run" in current_metadata.columns:
             group_cols.append("run")
 
-        groups = current_metadata.groupby(group_cols)
+        groups = current_metadata.groupby(group_cols, dropna=False)
 
         for group_keys, group_df in groups:
-            if len(group_cols) == 1:
-                subj, sess, run = group_keys, "session_0", "run_0"
-            elif len(group_cols) == 2:
-                subj, sess = group_keys
-                run = "run_0"
-            else:
-                subj, sess, run = group_keys
+            subject_id, session_id, run_id = unpack_group_identifiers(group_keys, len(group_cols))
 
             abs_indices = group_df.index.values
             first_row = group_df.iloc[0].to_dict()
@@ -153,9 +129,9 @@ class GeneralSplitter(ISplitter):
                 RecordingDTO(
                     data=subset_x[abs_indices],
                     dataset_name=dataset_name,
-                    subject_id=subj,
-                    session_id=str(sess),
-                    run_id=run,
+                    subject_id=subject_id,
+                    session_id=session_id,
+                    run_id=run_id,
                     metadata=meta_dict,
                 )
             )

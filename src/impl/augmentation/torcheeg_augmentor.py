@@ -5,6 +5,7 @@ import numpy as np
 import torch
 from torcheeg import transforms
 
+from src.impl.model.util.extract.brain_channel_signal import extract_brain_channel_epochs
 from src.pipeline.context.run_context import RunContext
 from src.pipeline.contracts.step_result import StepResult
 from src.pipeline_logging.pipeline_logger import PipelineLogger
@@ -192,12 +193,14 @@ class TorchEEGAugmentor(IAugmentor):
             labels = None
             metadata = rec.metadata.copy() if isinstance(rec.metadata, dict) else {}
 
-            # 1. Extract labels and preserve essential MNE metadata
-            if isinstance(x_np, mne.Epochs):
-                labels = x_np.events[:, -1]
-                metadata.setdefault("sfreq", float(x_np.info["sfreq"]))
-                metadata.setdefault("channel_names", list(x_np.ch_names))
-                x_np = x_np.get_data(copy=False)
+            # 1. Extract signal (EEG/CSD only when MNE Epochs) and labels
+            if isinstance(x_np, mne.BaseEpochs):
+                epochs = x_np
+                x_np, brain_channel_names = extract_brain_channel_epochs(epochs)
+                metadata["sfreq"] = float(epochs.info["sfreq"])
+                metadata["channel_names"] = brain_channel_names
+                metadata["n_channels"] = len(brain_channel_names)
+                labels = np.array(metadata["labels"]) if "labels" in metadata else epochs.events[:, -1]
             elif "labels" in metadata:
                 labels = np.array(metadata["labels"])
             else:

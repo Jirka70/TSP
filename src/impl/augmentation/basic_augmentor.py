@@ -1,6 +1,7 @@
 import mne
 import numpy as np
 
+from src.impl.model.util.extract.brain_channel_signal import extract_brain_channel_epochs
 from src.pipeline.context.run_context import RunContext
 from src.pipeline.contracts.step_result import StepResult
 from src.pipeline_logging.pipeline_logger import PipelineLogger
@@ -138,11 +139,13 @@ class BasicAugmentor(IAugmentor):
             metadata = rec.metadata.copy() if isinstance(rec.metadata, dict) else {}
 
             # Handle MNE vs NumPy and preserve essential metadata
-            if isinstance(x, mne.Epochs):
-                labels = x.events[:, -1]
-                metadata.setdefault("sfreq", float(x.info["sfreq"]))
-                metadata.setdefault("channel_names", list(x.ch_names))
-                x = x.get_data(copy=False)
+            if isinstance(x, mne.BaseEpochs):
+                epochs = x
+                x, brain_channel_names = extract_brain_channel_epochs(epochs)
+                metadata["sfreq"] = float(epochs.info["sfreq"])
+                metadata["channel_names"] = brain_channel_names
+                metadata["n_channels"] = len(brain_channel_names)
+                labels = np.array(metadata["labels"]) if "labels" in metadata else epochs.events[:, -1]
             elif "labels" in metadata:
                 labels = np.array(metadata["labels"])
             else:

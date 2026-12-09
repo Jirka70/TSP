@@ -1,10 +1,13 @@
 """MOABB splitting module for advanced data partitioning strategies."""
 
-import mne
 import numpy as np
 import pandas as pd
 from hydra.utils import get_class, instantiate
 
+from src.impl.split.splitter_extraction import (
+    extract_recording_signal_and_labels,
+    unpack_group_identifiers,
+)
 from src.pipeline.context.run_context import RunContext
 from src.pipeline.contracts.step_result import StepResult
 from src.types.dto.epoch_preprocessing.epoch_preprocessed_dto import EpochPreprocessedDTO
@@ -48,30 +51,7 @@ class MoabbSplitter(ISplitter):
         all_metadata = []
 
         for rec in recordings:
-            signal = rec.data
-            labels = None
-            metadata = rec.metadata.copy() if isinstance(rec.metadata, dict) else {}
-
-            # 1. Extract labels from metadata or MNE Epochs
-            if "labels" in metadata:
-                labels = np.array(metadata["labels"])
-            elif isinstance(signal, mne.BaseEpochs):
-                labels = signal.events[:, -1]
-                metadata.setdefault("sfreq", float(signal.info["sfreq"]))
-                metadata.setdefault("channel_names", list(signal.ch_names))
-                metadata.setdefault("n_channels", len(signal.ch_names))
-                signal = signal.get_data()
-
-            # Final safety check for labels
-            if labels is None:
-                raise ValueError(f"No labels found for recording {rec.subject_id}. MOABB splitters require labels for correct operation.")
-
-            # Standardize channel names to 'channel_names'
-            if "ch_names" in metadata and "channel_names" not in metadata:
-                metadata["channel_names"] = metadata.pop("ch_names")
-            elif "ch_names" in metadata:
-                metadata.pop("ch_names", None)
-
+            signal, labels, metadata = extract_recording_signal_and_labels(rec, "MOABB splitters")
             all_signals.append(signal)
             all_labels.append(labels)
 
@@ -128,17 +108,10 @@ class MoabbSplitter(ISplitter):
         if "run" in current_metadata.columns:
             group_cols.append("run")
 
-        groups = current_metadata.groupby(group_cols)
+        groups = current_metadata.groupby(group_cols, dropna=False)
 
         for group_keys, group_df in groups:
-            # Normalize group_keys to handle different number of grouping columns
-            if len(group_cols) == 1:
-                subj, sess, run = group_keys, "session_0", "run_0"
-            elif len(group_cols) == 2:
-                subj, sess = group_keys
-                run = "run_0"
-            else:
-                subj, sess, run = group_keys
+            subject_id, session_id, run_id = unpack_group_identifiers(group_keys, len(group_cols))
 
             # These indices are relative to subset_metadata (e.g. metadata_main or metadata)
             abs_indices = group_df.index.values
@@ -152,9 +125,9 @@ class MoabbSplitter(ISplitter):
                 RecordingDTO(
                     data=subset_x[abs_indices],
                     dataset_name=dataset_name,
-                    subject_id=subj,
-                    session_id=str(sess),
-                    run_id=run,
+                    subject_id=subject_id,
+                    session_id=session_id,
+                    run_id=run_id,
                     metadata=meta_dict,
                 )
             )
@@ -224,8 +197,11 @@ class MoabbSplitter(ISplitter):
             log.error(msg)
             raise ValueError(msg)
 
-        if backend == "moabb_cross_session" and len(sessions) < 2:
-            msg = f"Cross-session split requested, but only {len(sessions)} session(s) available. This splitter requires at least 2 sessions to perform cross-validation. Please add more sessions or use a different splitting strategy."
+        if backend == "moabb_cross_session" and not _has_subject_with_multiple_sessions(metadata):
+            msg = (
+                "Cross-session split requested, but no subject has at least 2 sessions. "
+                "Please add more sessions per subject or use a different splitting strategy."
+            )
             log.error(msg)
             raise ValueError(msg)
 
@@ -259,3 +235,8 @@ class MoabbSplitter(ISplitter):
             raise ValueError(msg)
 
         return StepResult(DatasetSplitDTO(folds=folds))
+
+
+def _has_subject_with_multiple_sessions(metadata: pd.DataFrame) -> bool:
+    sessions_per_subject = metadata.groupby("subject", dropna=False)["session"].nunique(dropna=False)
+    return bool((sessions_per_subject >= 2).any())
