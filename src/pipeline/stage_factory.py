@@ -29,10 +29,13 @@ from src.impl.split.general_splitter import GeneralSplitter
 from src.impl.split.moabb_splitter import MoabbSplitter
 from src.impl.visualization.matplotlib_visualizer import MatplotlibVisualizer
 from src.impl.visualization.plotly_visualizer import PlotlyVisualizer
+from src.pipeline.raw_input_stage import IRawInputStage, RawInputStage
 from src.types.dto.config.experiment_config import ExperimentConfig
+from src.types.dto.config.source.external_dataset_config import ExternalDatasetConfig
+from src.types.dto.config.source.filesystem_dataset_config import FilesystemDatasetConfig
+from src.types.dto.config.source.SyntheticDatasetConfig import SyntheticDatasetConfig
 from src.types.interfaces.artifact_saver import IArtifactSaver
 from src.types.interfaces.augmentor import IAugmentor
-from src.types.interfaces.data_loader import IDataLoader
 from src.types.interfaces.dataset_exporter import IDatasetExporter
 from src.types.interfaces.epoch_preprocessing import IEpochPreprocessing
 from src.types.interfaces.evaluator import ICrossValidationEvaluator, IExperimentEvaluator, ITrainingEvaluator
@@ -43,9 +46,10 @@ from src.types.interfaces.model.model_serializer import IModelSerializer
 from src.types.interfaces.model.model_trainer import IModelTrainer
 from src.types.interfaces.paradigm import IParadigm
 from src.types.interfaces.raw_augmentor import IRawAugmentor
-from src.types.interfaces.raw_preprocessing import IRawPreprocessing
 from src.types.interfaces.splitter import ISplitter
 from src.types.interfaces.visualizer import IVisualizer
+
+SupportedLoader = MOABBDataLoader | FilesystemDatasetLoader | SyntheticDataLoader
 
 
 class StageType(Enum):
@@ -127,11 +131,30 @@ class StageFactory:
     def __init__(self, config: ExperimentConfig):
         self._config = config
 
-    def create_data_loader(self) -> IDataLoader:
-        return StageFactory._targets[StageType.DATA_LOADER][self._config.source.backend]()
+    def create_raw_input_stage(self) -> IRawInputStage:
+        """Check the dynamic registry against the validated source before any data is read."""
+        source = self._config.source
+        loader = self.create_data_loader()
+        preprocessing = self.create_raw_preprocessing_stage()
+        if isinstance(source, ExternalDatasetConfig) and isinstance(loader, MOABBDataLoader):
+            return RawInputStage(source, loader, preprocessing)
+        if isinstance(source, FilesystemDatasetConfig) and isinstance(loader, FilesystemDatasetLoader):
+            return RawInputStage(source, loader, preprocessing)
+        if isinstance(source, SyntheticDatasetConfig) and isinstance(loader, SyntheticDataLoader):
+            return RawInputStage(source, loader, preprocessing)
+        raise TypeError(f"Loader {type(loader).__name__} cannot load {type(source).__name__}.")
 
-    def create_raw_preprocessing_stage(self) -> IRawPreprocessing:
-        return StageFactory._targets[StageType.RAW_PREPROCESSING][self._config.raw_preprocessing.backend]()
+    def create_data_loader(self) -> SupportedLoader:
+        loader = self._targets[StageType.DATA_LOADER][self._config.source.backend]()
+        if not isinstance(loader, SupportedLoader):
+            raise TypeError(f"Unsupported raw data loader: {type(loader).__name__}")
+        return loader
+
+    def create_raw_preprocessing_stage(self) -> RawPreprocessor:
+        preprocessing = self._targets[StageType.RAW_PREPROCESSING][self._config.raw_preprocessing.backend]()
+        if not isinstance(preprocessing, RawPreprocessor):
+            raise TypeError(f"Unsupported raw preprocessor: {type(preprocessing).__name__}")
+        return preprocessing
 
     def create_raw_augmentation_stage(self) -> IRawAugmentor:
         return StageFactory._targets[StageType.RAW_AUGMENTATION][self._config.raw_augmentation.backend]()

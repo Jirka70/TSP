@@ -1,14 +1,17 @@
 import numpy as np
 import mne
+from mne.io import BaseRaw
 
+from src.impl.data_loader.util.mne_metadata import raw_metadata
+from src.pipeline.context.run_context import RunContext
 from src.pipeline.contracts.step_result import StepResult
-from src.types.dto.load.raw_data_dto import RawDataDTO
-from src.types.dto.load.recording import RecordingDTO
+from src.types.dto.config.source.SyntheticDatasetConfig import SyntheticDatasetConfig
+from src.types.dto.load.raw_data_dto import RawDataDTO, RawRecordingDTO
 from src.types.interfaces.data_loader import IDataLoader
 
 
-class SyntheticDataLoader(IDataLoader):
-    def run(self, config, run_ctx):
+class SyntheticDataLoader(IDataLoader[SyntheticDatasetConfig, BaseRaw]):
+    def run(self, config: SyntheticDatasetConfig, run_ctx: RunContext) -> StepResult[RawDataDTO[BaseRaw]]:
         sfreq = config.sfreq
         n_channels = config.n_channels
         n_trials = config.n_trials
@@ -57,17 +60,14 @@ class SyntheticDataLoader(IDataLoader):
             )
         )
 
-        recording = RecordingDTO(
+        recording_id = f"synthetic/{config.random_seed}/{sfreq}/{n_channels}/{n_trials}"
+        recording = RawRecordingDTO(
             data=raw,
             dataset_name="synthetic",
             subject_id=1,
             session_id="synthetic_session",
             run_id="synthetic_run",
-            metadata={
-                "sfreq": sfreq,
-                "n_channels": n_channels,
-                "channel_names": channel_names,
-            },
+            metadata=raw_metadata(raw, config.backend, recording_id),
         )
 
         return StepResult(RawDataDTO(data=[recording]))

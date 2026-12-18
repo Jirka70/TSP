@@ -1,24 +1,23 @@
 import logging
 from pathlib import Path
-from typing import Any
 
 import mne
 import pandas as pd
 from mne.io import BaseRaw
 
 from src.impl.data_loader.util.file_discovery import FileDiscovery
+from src.impl.data_loader.util.mne_metadata import raw_metadata
 from src.impl.data_loader.util.mne_raw_reader import MneRawReader
 from src.impl.data_loader.util.subject_id_parser import SubjectIdParser
 from src.impl.data_loader.util.supported_recording_file_policy import SupportedRecordingFilePolicy
 from src.pipeline.context.run_context import RunContext
 from src.pipeline.contracts.step_result import StepResult
 from src.types.dto.config.source.filesystem_dataset_config import FilesystemDatasetConfig
-from src.types.dto.load.raw_data_dto import RawDataDTO
-from src.types.dto.load.recording import RecordingDTO
+from src.types.dto.load.raw_data_dto import RawDataDTO, RawRecordingDTO
 from src.types.interfaces.data_loader import IDataLoader
 
 
-class FilesystemDatasetLoader(IDataLoader):
+class FilesystemDatasetLoader(IDataLoader[FilesystemDatasetConfig, BaseRaw]):
     """
     Loads dataset from filesystem.
 
@@ -27,26 +26,26 @@ class FilesystemDatasetLoader(IDataLoader):
     Subject subfolder name must contain integer which is used as subject ID.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._log = logging.getLogger(__name__)
 
-    def run(self, input: FilesystemDatasetConfig, run_ctx: RunContext) -> StepResult[RawDataDTO]:
+    def run(self, input: FilesystemDatasetConfig, run_ctx: RunContext) -> StepResult[RawDataDTO[BaseRaw]]:
         root_path: Path = Path(input.path)
         global_annotations: mne.Annotations | None = self._load_global_annotations(input)
-        recordings: list[RecordingDTO] = []
+        recordings: list[RawRecordingDTO[BaseRaw]] = []
         allowed_subject_ids = set(input.subject_ids) if input.subject_ids else None
 
         for subject_directory in FileDiscovery.iter_directories(root_path):
             subject_id = SubjectIdParser.parse(subject_directory.name)
             if subject_id is None:
-                self._log.warning(f"Subject id from folder {subject_directory} cannot be obtained. Skipping this folder...")
+                self._log.warning("Cannot determine subject ID. Skipping %s.", subject_directory)
                 continue
 
             if allowed_subject_ids is not None and subject_id not in allowed_subject_ids:
                 self._log.warning(f"Skipping folder {subject_directory.name} with subject_id {subject_id}")
                 continue
 
-            new_recordings: list[RecordingDTO] = self._load_subject_directory(
+            new_recordings: list[RawRecordingDTO[BaseRaw]] = self._load_subject_directory(
                 subject_directory=subject_directory,
                 subject_id=subject_id,
                 dataset_name="dataset",
@@ -56,46 +55,32 @@ class FilesystemDatasetLoader(IDataLoader):
 
             recordings.extend(new_recordings)
 
-        res: RawDataDTO = RawDataDTO(recordings)
-        return StepResult(res)
+        return StepResult(RawDataDTO(recordings))
 
     def _load_subject_directory(
         self,
         *,
         subject_directory: Path,
-        dataset_name: str | None,
+        dataset_name: str,
         subject_id: int,
         recursive: bool,
         global_annotations: mne.Annotations | None,
-    ) -> list[RecordingDTO]:
+    ) -> list[RawRecordingDTO[BaseRaw]]:
         """
         Loads one subject subfolder.
 
         Searches inside subject folder for signal files. If annotations are missing,
         global .tsv file with annotations is used.
         """
-        subject_recordings: list[RecordingDTO] = []
+        subject_recordings: list[RawRecordingDTO[BaseRaw]] = []
 
         for file_path in FileDiscovery.iter_files(subject_directory, recursive):
             if not SupportedRecordingFilePolicy.is_supported(file_path):
                 continue
 
             raw_data: BaseRaw = MneRawReader.read(file_path)
-            has_annotations: bool = raw_data.annotations is not None and len(raw_data.annotations) > 0
-            annotation_source: str = "embedded"
-
-            if not has_annotations and global_annotations is not None:
-                fitted_annotations = self._fit_annotations_to_recording(raw_data, global_annotations)
-                if fitted_annotations is not None:
-                    raw_data.set_annotations(fitted_annotations)
-                    annotation_source = "global_tsv"
-                else:
-                    annotation_source = "none"
-                    self._log.warning("No global events annotations fit recording duration for %s. Skipping annotation enrichment.", file_path.name)
-            elif not has_annotations:
-                annotation_source = "none"
-
-            new_recording: RecordingDTO = self._create_recording_dto(
+            annotation_source = self._apply_annotations(raw_data, global_annotations, file_path)
+            new_recording = self._create_recording_dto(
                 raw_data=raw_data,
                 file_path=file_path,
                 dataset_name=dataset_name,
@@ -107,23 +92,36 @@ class FilesystemDatasetLoader(IDataLoader):
 
         return subject_recordings
 
+    def _apply_annotations(self, raw_data: BaseRaw, global_annotations: mne.Annotations | None, file_path: Path) -> str:
+        if raw_data.annotations is not None and len(raw_data.annotations) > 0:
+            return "embedded"
+        if global_annotations is None:
+            return "none"
+        fitted_annotations = self._fit_annotations_to_recording(raw_data, global_annotations)
+        if fitted_annotations is None:
+            self._log.warning("No global events annotations fit recording duration for %s.", file_path.name)
+            return "none"
+        raw_data.set_annotations(fitted_annotations)
+        return "global_tsv"
+
     def _create_recording_dto(
         self,
         *,
-        raw_data: Any,
+        raw_data: BaseRaw,
         file_path: Path,
         dataset_name: str,
         subject_id: int,
         annotation_source: str,
-    ) -> RecordingDTO:
+    ) -> RawRecordingDTO[BaseRaw]:
         """Creates recording with needed metadata."""
-        return RecordingDTO(
+        return RawRecordingDTO(
             data=raw_data,
             dataset_name=dataset_name,
             subject_id=subject_id,
             session_id=None,
             run_id=None,
             metadata={
+                **raw_metadata(raw_data, "filesystem", file_path.resolve().as_uri()),
                 "source_file": str(file_path),
                 "file_name": file_path.name,
                 "directory": str(file_path.parent),
@@ -157,7 +155,11 @@ class FilesystemDatasetLoader(IDataLoader):
         onset_seconds = onset.astype(float) / 1000.0
         duration_seconds = duration.astype(float) / 1000.0
 
-        description = events_df["trial_type"].astype(str) if "trial_type" in events_df.columns else pd.Series(["event"] * len(events_df))
+        description = (
+            events_df["trial_type"].astype(str)
+            if "trial_type" in events_df.columns
+            else pd.Series(["event"] * len(events_df))
+        )
 
         return mne.Annotations(
             onset=onset_seconds.to_numpy(),
@@ -181,7 +183,9 @@ class FilesystemDatasetLoader(IDataLoader):
         clipped_description = annotations.description[overlaps_recording].copy()
 
         negative_start_mask = clipped_onset < 0.0
-        clipped_duration[negative_start_mask] = clipped_duration[negative_start_mask] + clipped_onset[negative_start_mask]
+        clipped_duration[negative_start_mask] = (
+            clipped_duration[negative_start_mask] + clipped_onset[negative_start_mask]
+        )
         clipped_onset[negative_start_mask] = 0.0
 
         overflow_mask = clipped_onset + clipped_duration > recording_duration_seconds

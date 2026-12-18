@@ -65,8 +65,7 @@ def my_app(cfg):
 
     sf = StageFactory(ex_conf)
 
-    dl = sf.create_data_loader()
-    raw_preprocessing = sf.create_raw_preprocessing_stage()
+    raw_input_stage = sf.create_raw_input_stage()
     paradigm = sf.create_paradigm_stage()
     epoch_preprocessing = sf.create_epoch_preprocessing_stage()
     visualizer = sf.create_visualizer()
@@ -87,8 +86,7 @@ def my_app(cfg):
         evaluator = sf.create_single_model_evaluator_stage()
 
         pipeline = TrainingPipeline(
-            dl,
-            raw_preprocessing,
+            raw_input_stage,
             raw_augmentation,
             paradigm,
             epoch_preprocessing,
@@ -108,8 +106,7 @@ def my_app(cfg):
         evaluator = sf.create_inference_evaluator_stage()
 
         pipeline = ExperimentPipeline(
-            data_loader=dl,
-            raw_preprocessing=raw_preprocessing,
+            raw_input_stage=raw_input_stage,
             paradigm=paradigm,
             epoch_preprocessing=epoch_preprocessing,
             model_loader=model_loader,
@@ -128,8 +125,7 @@ def my_app(cfg):
         evaluator = sf.create_fold_evaluator_stage()
 
         pipeline = BenchmarkPipeline(
-            data_loader=dl,
-            raw_preprocessing=raw_preprocessing,
+            raw_input_stage=raw_input_stage,
             raw_augmentation=raw_augmentation,
             paradigm=paradigm,
             epoch_preprocessing=epoch_preprocessing,

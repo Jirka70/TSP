@@ -1,7 +1,4 @@
-import copy
-import dataclasses
-import logging
-from typing import Any, List, Optional
+from typing import Optional
 
 import mne
 import mne.io
@@ -11,12 +8,13 @@ from src.pipeline.contracts.step_result import StepResult
 from src.pipeline_logging.pipeline_logger import PipelineLogger
 from src.types.dto.config.logging.verbosity_level import VerbosityLevel
 from src.types.dto.config.raw_preprocessing_config import RawPreprocessingConfig
+from src.types.dto.load.recording import RecordingDTO
 from src.types.dto.raw_preprocessing.raw_preprocessed_dto import RawPreprocessedDTO
 from src.types.dto.raw_preprocessing.raw_preprocessing_input_dto import RawPreprocessingInputDTO
 from src.types.interfaces.raw_preprocessing import IRawPreprocessing
 
 
-class RawPreprocessor(IRawPreprocessing):
+class RawPreprocessor(IRawPreprocessing[mne.io.BaseRaw]):
     """
     Implements a modular preprocessing strategy for mne.io.Raw EEG data.
 
@@ -25,19 +23,23 @@ class RawPreprocessor(IRawPreprocessing):
     like ICA, Resampling, and flexible Re-referencing.
     """
 
-    def run(self, input_dto: RawPreprocessingInputDTO, run_ctx: RunContext) -> StepResult[RawPreprocessedDTO]:
+    def run(
+        self, input_dto: RawPreprocessingInputDTO[mne.io.BaseRaw], run_ctx: RunContext
+    ) -> StepResult[RawPreprocessedDTO]:
         log: PipelineLogger = run_ctx.logger.for_step("RAW_PREPROCESSING")
         config: RawPreprocessingConfig = input_dto.raw_preprocessing_config
 
         log.info(f"Starting processing with backend: {getattr(config, 'backend', 'default')}", VerbosityLevel.QUIET)
         log.info(f"Processing {len(input_dto.data.data)} continuous EEG recordings", VerbosityLevel.QUIET)
 
-        processed_items: List[Any] = []
+        processed_items: list[RecordingDTO] = []
 
         for i, entry in enumerate(input_dto.data.data):
             log.info(f"Processing recording index: {i}", VerbosityLevel.DETAILED)
 
-            raw_copy: mne.io.Raw = entry.data.copy()
+            if not isinstance(entry.data, mne.io.BaseRaw):
+                raise TypeError("MNE preprocessing requires a BaseRaw recording.")
+            raw_copy = entry.data.copy()
 
             # --- 1. Resampling ---
             if getattr(config.resampling, "enabled", False):
@@ -109,22 +111,16 @@ class RawPreprocessor(IRawPreprocessing):
                 )
                 raw_copy.set_annotations(raw_copy.annotations + new_annotations)
 
-            new_entry: Any = self._update_entry_data(entry, raw_copy)
-            processed_items.append(new_entry)
+            processed_items.append(
+                RecordingDTO(
+                    data=raw_copy,
+                    dataset_name=entry.dataset_name,
+                    subject_id=entry.subject_id,
+                    session_id=entry.session_id,
+                    run_id=entry.run_id,
+                    metadata=dict(entry.metadata),
+                )
+            )
 
         log.info("Continuous preprocessing of all recordings completed successfully", VerbosityLevel.QUIET)
         return StepResult(RawPreprocessedDTO(data=processed_items))
-
-    def _update_entry_data(self, entry: Any, new_raw_data: mne.io.Raw) -> Any:
-        """
-        Helper method to replace the 'data' field in various container types
-        (Dataclass, NamedTuple, or generic objects).
-        """
-        if dataclasses.is_dataclass(entry):
-            return dataclasses.replace(entry, data=new_raw_data)
-        elif hasattr(entry, "_replace"):
-            return entry._replace(data=new_raw_data)
-        else:
-            new_entry = copy.copy(entry)
-            new_entry.data = new_raw_data
-            return new_entry

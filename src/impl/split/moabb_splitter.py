@@ -6,6 +6,7 @@ from hydra.utils import get_class, instantiate
 
 from src.impl.split.splitter_extraction import (
     extract_recording_signal_and_labels,
+    recording_group_columns,
     unpack_group_identifiers,
 )
 from src.pipeline.context.run_context import RunContext
@@ -108,7 +109,7 @@ class MoabbSplitter(ISplitter):
         if "run" in current_metadata.columns:
             group_cols.append("run")
 
-        groups = current_metadata.groupby(group_cols, dropna=False)
+        groups = current_metadata.groupby(recording_group_columns(current_metadata, group_cols), dropna=False)
 
         for group_keys, group_df in groups:
             subject_id, session_id, run_id = unpack_group_identifiers(group_keys, len(group_cols))

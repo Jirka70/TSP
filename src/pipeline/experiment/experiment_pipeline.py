@@ -5,24 +5,20 @@ from typing import Any
 from src.pipeline.context.run_context import RunContext
 from src.pipeline.contracts.step_result import StepResult
 from src.pipeline.pipeline import IPipeline
+from src.pipeline.raw_input_stage import IRawInputStage
 from src.types.dto.config.experiment_config import ExperimentConfig
 from src.types.dto.epoch_preprocessing.epoch_preprocessed_dto import EpochPreprocessedDTO
 from src.types.dto.epoch_preprocessing.epoch_preprocessing_input_dto import EpochPreprocessingInputDTO
 from src.types.dto.evaluation.evaluation_input_dto import ExperimentEvaluationInputDTO
-from src.types.dto.load.raw_data_dto import RawDataDTO
 from src.types.dto.paradigm.paradigm_input_dto import ParadigmInputDTO
 from src.types.dto.paradigm.paradigm_result_dto import ParadigmResultDTO
-from src.types.dto.raw_preprocessing.raw_preprocessed_dto import RawPreprocessedDTO
-from src.types.dto.raw_preprocessing.raw_preprocessing_input_dto import RawPreprocessingInputDTO
 from src.types.dto.save_artifacts.save_artifacts_input_dto import SaveArtifactsInputDTO
 from src.types.dto.model.trained_model_dto import TrainedModelDTO
 from src.types.dto.split.dataset_split_dto import DatasetSplitDTO
 from src.types.interfaces.artifact_saver import IArtifactSaver
-from src.types.interfaces.data_loader import IDataLoader
 from src.types.interfaces.epoch_preprocessing import IEpochPreprocessing
 from src.types.interfaces.evaluator import IExperimentEvaluator
 from src.types.interfaces.paradigm import IParadigm
-from src.types.interfaces.raw_preprocessing import IRawPreprocessing
 from src.types.interfaces.visualizer import IVisualizer
 from src.types.interfaces.model.model_loader import IModelLoader
 from src.types.interfaces.model.model_serializer import IModelSerializer
@@ -41,8 +37,7 @@ class ExperimentPipeline(IPipeline):
 
     def __init__(
         self,
-        data_loader: IDataLoader,
-        raw_preprocessing: IRawPreprocessing,
+        raw_input_stage: IRawInputStage,
         paradigm: IParadigm,
         epoch_preprocessing: IEpochPreprocessing,
         model_loader: IModelLoader,
@@ -54,8 +49,7 @@ class ExperimentPipeline(IPipeline):
     ) -> None:
         """Initialize the pipeline with all necessary functional stage engines."""
         self._log = logging.getLogger(__name__)
-        self._data_loader = data_loader
-        self._raw_preprocessing = raw_preprocessing
+        self._raw_input_stage = raw_input_stage
         self._paradigm = paradigm
         self._epoch_preprocessing = epoch_preprocessing
         self._model_loader = model_loader
@@ -76,10 +70,7 @@ class ExperimentPipeline(IPipeline):
         Raises:
             MethodologyViolationError: If a runtime methodology rule blocks the run.
         """
-        load_result: StepResult[RawDataDTO] = self._data_loader.run(config.source, run_ctx)
-
-        raw_preprocessing_input: RawPreprocessingInputDTO = RawPreprocessingInputDTO(config.raw_preprocessing, load_result.data)
-        raw_preprocessing_result: StepResult[RawPreprocessedDTO] = self._raw_preprocessing.run(raw_preprocessing_input, run_ctx)
+        raw_preprocessing_result = self._raw_input_stage.run(config.raw_preprocessing, run_ctx)
         self._visualizer.visualize_raw(raw_preprocessing_result.data, run_ctx)
 
         paradigm_input: ParadigmInputDTO = ParadigmInputDTO(config.paradigm, raw_preprocessing_result.data)

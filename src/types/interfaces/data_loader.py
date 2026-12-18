@@ -1,13 +1,19 @@
-from abc import ABC, abstractmethod
+from __future__ import annotations
 
-from src.pipeline.context.run_context import RunContext
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING, Generic, TypeVar
+
 from src.pipeline.contracts.step_result import StepResult
-from src.types.dto.config.source.external_dataset_config import ExternalDatasetConfig
-from src.types.dto.config.source.filesystem_dataset_config import FilesystemDatasetConfig
 from src.types.dto.load.raw_data_dto import RawDataDTO
 
+if TYPE_CHECKING:
+    from src.pipeline.context.run_context import RunContext
 
-class IDataLoader(ABC):
+Configuration = TypeVar("Configuration", contravariant=True)
+Signal = TypeVar("Signal")
+
+
+class IDataLoader(ABC, Generic[Configuration, Signal]):
     @abstractmethod
-    def run(self, input: ExternalDatasetConfig | FilesystemDatasetConfig, run_ctx: RunContext) -> StepResult[RawDataDTO]:
+    def run(self, config: Configuration, /, run_ctx: RunContext) -> StepResult[RawDataDTO[Signal]]:
         raise NotImplementedError

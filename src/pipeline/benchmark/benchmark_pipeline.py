@@ -5,29 +5,25 @@ import logging
 from src.pipeline.context.run_context import RunContext
 from src.pipeline.contracts.step_result import StepResult
 from src.pipeline.pipeline import IPipeline
+from src.pipeline.raw_input_stage import IRawInputStage
 from src.types.dto.augmentation.augmentation_input_dto import AugmentationInputDTO
 from src.types.dto.config.experiment_config import ExperimentConfig
 from src.types.dto.epoch_preprocessing.epoch_preprocessing_input_dto import EpochPreprocessingInputDTO
 from src.types.dto.evaluation.evaluation_input_dto import CrossValidationEvaluationInputDTO
-from src.types.dto.load.raw_data_dto import RawDataDTO
 from src.types.dto.model.training_input_dto import TrainingInputDTO
 from src.types.dto.model.training_result_dto import TrainingResultDTO
 from src.types.dto.paradigm.paradigm_input_dto import ParadigmInputDTO
 from src.types.dto.paradigm.paradigm_result_dto import ParadigmResultDTO
 from src.types.dto.raw_augmentation.raw_augmentation_input_dto import RawAugmentationInputDTO
-from src.types.dto.raw_preprocessing.raw_preprocessed_dto import RawPreprocessedDTO
-from src.types.dto.raw_preprocessing.raw_preprocessing_input_dto import RawPreprocessingInputDTO
 from src.types.dto.split.dataset_split_dto import DatasetSplitDTO
 from src.types.dto.split.split_input_dto import SplitInputDTO
 from src.types.interfaces.augmentor import IAugmentor
-from src.types.interfaces.data_loader import IDataLoader
 from src.types.interfaces.dataset_exporter import IDatasetExporter
 from src.types.interfaces.epoch_preprocessing import IEpochPreprocessing
 from src.types.interfaces.evaluator import ICrossValidationEvaluator
 from src.types.interfaces.model.model_trainer import IModelTrainer
 from src.types.interfaces.paradigm import IParadigm
 from src.types.interfaces.raw_augmentor import IRawAugmentor
-from src.types.interfaces.raw_preprocessing import IRawPreprocessing
 from src.types.interfaces.splitter import ISplitter
 from src.types.interfaces.visualizer import IVisualizer
 from src.validation.methodology.rule_model import RuntimeCheckpoint
@@ -52,8 +48,7 @@ class BenchmarkPipeline(IPipeline):
 
     def __init__(
         self,
-        data_loader: IDataLoader,
-        raw_preprocessing: IRawPreprocessing,
+        raw_input_stage: IRawInputStage,
         raw_augmentation: IRawAugmentor,
         paradigm: IParadigm,
         epoch_preprocessing: IEpochPreprocessing,
@@ -67,8 +62,7 @@ class BenchmarkPipeline(IPipeline):
     ) -> None:
         """Initialize the benchmark pipeline with all required stage components."""
         self._log = logging.getLogger(__name__)
-        self._data_loader = data_loader
-        self._raw_preprocessing = raw_preprocessing
+        self._raw_input_stage = raw_input_stage
         self._raw_augmentation = raw_augmentation
         self._paradigm = paradigm
         self._epoch_preprocessing = epoch_preprocessing
@@ -104,12 +98,7 @@ class BenchmarkPipeline(IPipeline):
             ValueError: If splitting produces no folds.
             MethodologyViolationError: If a runtime methodology rule blocks the run.
         """
-        # --- 1. Data Loading ---
-        load_result: StepResult[RawDataDTO] = self._data_loader.run(config.source, run_ctx)
-
-        # --- 2. Raw Preprocessing ---
-        raw_preprocessing_input = RawPreprocessingInputDTO(config.raw_preprocessing, load_result.data)
-        raw_preprocessing_result: StepResult[RawPreprocessedDTO] = self._raw_preprocessing.run(raw_preprocessing_input, run_ctx)
+        raw_preprocessing_result = self._raw_input_stage.run(config.raw_preprocessing, run_ctx)
         self._visualizer.visualize_raw(raw_preprocessing_result.data, run_ctx)
 
         # --- 3. Raw Augmentation ---

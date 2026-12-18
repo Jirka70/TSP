@@ -2,6 +2,32 @@
 
 Datum zápisu: 2026-11-03. Stav: přímý vstup train/val do traineru po merge splitteru; předchozí převod byl odstraněn.
 
+## SCRUM-262 – výstup loaderů (2026-12-18)
+
+Výchozí commit `4a9adc1`, pracovní změny na `feature/SCRUM-262-Fix-data-loader`.
+
+- [x] [IDataLoader](../src/types/interfaces/data_loader.py) vrací `StepResult[RawDataDTO[Signal]]`.
+  [RawRecordingDTO](../src/types/dto/load/raw_data_dto.py) vyžaduje typovaný signál a metadata zdroje.
+  Kontrola MNE patří [adaptérům](../src/impl/data_loader/util/mne_metadata.py). Novou reprezentaci lze předat
+  přes port bez importu MNE. Pro zpracování jinou knihovnou je potřeba kompatibilní preprocessing.
+- [x] [RawPreprocessor](../src/impl/raw_preprocessing/raw_preprocessing.py) přenáší ID do stávajícího
+  `RecordingDTO.metadata["recording_id"]`. [Oba splittery](../src/impl/split/splitter_extraction.py) jej používají
+  při rekonstrukci, aby nesloučily různé soubory stejné osoby bez session a runu. Výběr indexů se nemění.
+  ID lokálního souboru je absolutní URI. Přesun souboru mění ID, přepsání obsahu na stejné cestě nikoli.
+- [x] [RawInputStage](../src/pipeline/raw_input_stage.py) váže konfiguraci zdroje, loader a preprocessing přes
+  společný typ signálu. [StageFactory](../src/pipeline/stage_factory.py) před načtením ověří registrovanou dvojici
+  konfigurace a loaderu a podporovaný MNE preprocessing. Nová rodina adaptérů vyžaduje rozšíření této kontroly.
+  Všechny tři režimy pak volají stejný port a přebírají stávající `RawPreprocessedDTO`.
+- [x] [Regresní testy](../tests/unit/test_loader_contract.py) ověřují import v čistém procesu, přenos `bytes`,
+  chybnou registraci, opakované načtení, duplicity, dvě nahrávky FIF, raw augmentaci a simulovanou odpověď MOABB.
+  Prošlo 326 testů, Ruff a cílený mypy portů, DTO a nového kroku. Mypy odmítl záměnu signálu i konfigurace
+  v samostatné typové zkoušce. V src zůstalo 180 chyb proti 183 před propojením a 197 na výchozím commitu.
+  MNE nemá v tomto prostředí typové informace, proto jeho adaptér dál kontroluje signál za běhu.
+- [x] Syntetická data prošla trénováním ML a DL, dvoufoldovým benchmarkem a experimentem s uloženým LDA
+  nad novým FIF. Při shodě zdroje experiment zastavilo LEAK-005, CLI přesto vrátilo 0 (samostatná chyba).
+- [ ] ID nahrávky neodliší původní trialy. Kontrola příbuzných oken, fit ICA a AutoReject podle protokolu
+  a skutečný běh MOABB zůstávají mimo toto ověření.
+
 ## Statická kompatibilita konfigurace pipeline (2026-12-08)
 
 - [x] Přesunout kontroly kompatibility modelu a traineru, EEGNetu a splitteru, režimu a ukládání artefaktů z

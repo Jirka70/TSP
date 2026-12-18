@@ -28,7 +28,7 @@ def extract_recording_signal_and_labels(
         metadata["n_channels"] = len(brain_channel_names)
         labels = np.array(metadata["labels"]) if "labels" in metadata else signal_source.events[:, -1]
     else:
-        signal = signal_source
+        signal = np.asarray(signal_source)
         labels = np.array(metadata["labels"]) if "labels" in metadata else None
 
     if labels is None:
@@ -41,19 +41,27 @@ def extract_recording_signal_and_labels(
     return signal, labels, metadata
 
 
+def recording_group_columns(metadata: pd.DataFrame, protocol_columns: list[str]) -> list[str]:
+    """Group files separately while keeping recording_id in the reconstructed metadata."""
+    if "recording_id" in metadata.columns:
+        return [*protocol_columns, "recording_id"]
+    return protocol_columns
+
+
 def unpack_group_identifiers(
     group_keys: object,
     group_column_count: int,
 ) -> tuple[object, str | None, object]:
     """Unpack pandas groupby keys into (subject_id, session_id, run_id) preserving None."""
-    is_single_group_key = group_column_count == 1 or not isinstance(group_keys, tuple)
-    if is_single_group_key:
+    if not isinstance(group_keys, tuple):
         subject_value, session_value, run_value = group_keys, "session_0", "run_0"
+    elif group_column_count == 1:
+        subject_value, session_value, run_value = group_keys[0], "session_0", "run_0"
     elif group_column_count == 2:
-        subject_value, session_value = group_keys
+        subject_value, session_value = group_keys[:2]
         run_value = "run_0"
     else:
-        subject_value, session_value, run_value = group_keys
+        subject_value, session_value, run_value = group_keys[:3]
 
     session_id = None if _is_missing_identifier(session_value) else str(session_value)
     run_id = None if _is_missing_identifier(run_value) else run_value
