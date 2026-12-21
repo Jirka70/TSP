@@ -56,6 +56,10 @@ class RuntimeCheckpoint(str, Enum):
     BEFORE_AUGMENTATION = "before_augmentation"
     """``DatasetSplitDTO``: the split train / validation / test data or folds (training, benchmark)."""
 
+    AFTER_AUGMENTATION = "after_augmentation"
+    """``AugmentationOutcome``: the split before and after augmentation, before export and training
+    (training, benchmark)."""
+
     BEFORE_EVALUATION = "before_evaluation"
     """Evaluation input DTO of the pipeline (``TrainingEvaluationInputDTO``,
     ``CrossValidationEvaluationInputDTO`` or ``ExperimentEvaluationInputDTO``)."""

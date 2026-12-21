@@ -2,7 +2,8 @@
 # Methodology rules - Runtime rules (actual data during the run)
 # =====================================================================
 # Evaluated by RuntimeMethodologyGuard right before selected pipeline stages
-# (checkpoint is given by the registered check, see checks/runtime_checks.py).
+# (checkpoint is given by the registered check, see checks/runtime_checks.py,
+# checks/split_runtime_checks.py and checks/augmentation_runtime_checks.py).
 # Part of the methodology rules catalog; see _README.md (section "Runtime rules").
 # =====================================================================
 
@@ -28,6 +29,66 @@ rules:
     check: groups_disjoint_for_protocol   # checkpoint: before_augmentation
     impact: The test data are not new for the declared scheme (same subject / session / dataset seen in training or validation); the score is optimistic.
     remediation: Use a split matching protocol.evaluation_scheme (e.g. split=cross_validation/moabb_cross_subject) and no raw augmentation before the split.
+
+  - id: PROT-103
+    title: Partition used by the run contains no epochs
+    phase: runtime
+    certainty: proven
+    pipeline_modes: [ training, benchmark ]
+    check: split_has_required_partitions   # checkpoint: before_augmentation
+    impact: A positive configured ratio is rounded down to an empty partition (or a fold has no train / test data); the test evaluation is silently skipped or EEGNet has nothing to select its best epoch on.
+    remediation: Load more data or increase the ratio of the empty partition; check the splitter output of every fold.
+
+  - id: PROT-104
+    title: Actual split fractions differ from the configured ratios
+    phase: runtime
+    certainty: suspected
+    pipeline_modes: [ training ]
+    check: split_ratios_match_config   # checkpoint: before_augmentation
+    params:
+      max_ratio_deviation: 0.02
+    severity: { exploratory: info, standard: warn, publication: warn }
+    impact: The experiment record states a different train / validation / test split than the one actually used.
+    remediation: Report the actual partition sizes, or adjust the ratios / the splitter so that they match.
+
+  - id: SEL-102
+    title: EEGNet validation data omit training classes
+    phase: runtime
+    certainty: suspected
+    pipeline_modes: [ training ]
+    check: eegnet_validation_missing_training_classes   # checkpoint: before_augmentation
+    impact: The best epoch is selected without measuring the omitted classes; it can perform poorly on them.
+    remediation: Use a larger or stratified validation split that contains every training class.
+
+  - id: AUG-103
+    title: Gaussian noise does not match the signal amplitude
+    phase: runtime
+    certainty: suspected
+    pipeline_modes: [ training, benchmark ]
+    check: augmentation_noise_matches_signal_amplitude   # checkpoint: before_augmentation
+    params:
+      max_noise_to_signal: 0.5
+      min_noise_to_signal: 0.001
+    impact: The noise either masks the EEG signal or has practically no augmenting effect.
+    remediation: Set augmentation.gaussian_noise.std relative to the unit and amplitude of the preprocessed signal.
+
+  - id: AUG-101
+    title: Augmentation changed validation or test data
+    phase: runtime
+    certainty: proven
+    pipeline_modes: [ training, benchmark ]
+    check: augmentation_preserves_evaluation_data   # checkpoint: after_augmentation
+    impact: Model selection or the final evaluation is partly measured on modified or synthetic data.
+    remediation: Augment only the train partition (train data of every fold in a benchmark).
+
+  - id: AUG-102
+    title: Augmentation did not preserve training class counts
+    phase: runtime
+    certainty: proven
+    pipeline_modes: [ training, benchmark ]
+    check: augmentation_preserves_training_class_counts   # checkpoint: after_augmentation
+    impact: Labels of augmented copies are lost or misaligned, or the class balance of the training data changed.
+    remediation: Check that the augmentor copies every epoch with its own label the same number of times.
 
   - id: SEL-101
     title: EEGNet selects the best epoch by accuracy on imbalanced validation data

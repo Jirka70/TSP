@@ -30,6 +30,7 @@ from src.types.interfaces.paradigm import IParadigm
 from src.types.interfaces.raw_augmentor import IRawAugmentor
 from src.types.interfaces.splitter import ISplitter
 from src.types.interfaces.visualizer import IVisualizer
+from src.validation.methodology.augmentation_outcome import AugmentationOutcome
 from src.validation.methodology.rule_model import RuntimeCheckpoint
 from src.validation.methodology.runtime_methodology_guard import RuntimeMethodologyGuard
 
@@ -127,6 +128,10 @@ class TrainingPipeline(IPipeline):
         self._methodology_guard.check(RuntimeCheckpoint.BEFORE_AUGMENTATION, splitting_result.data)
         augmentation_input = AugmentationInputDTO(config.augmentation, splitting_result.data)
         augmentation_result: StepResult[DatasetSplitDTO] = self._augmentation.run(augmentation_input, run_ctx)
+        self._methodology_guard.check(
+            RuntimeCheckpoint.AFTER_AUGMENTATION,
+            AugmentationOutcome(split=splitting_result.data, augmented_split=augmentation_result.data),
+        )
 
         is_shuffle_enabled = getattr(config.augmentation, "shuffle", False)
         if not is_shuffle_enabled:

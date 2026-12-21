@@ -1,5 +1,8 @@
 """Runtime methodology checks evaluated from the actual input data of a pipeline stage.
 
+Checks of the splitter output and of the augmentation live in ``split_runtime_checks`` and
+``augmentation_runtime_checks``; this module also holds the data helpers they share.
+
 Each check is registered with the ``RuntimeCheckpoint`` it belongs to; ``CheckContext.data`` then carries
 the input data of the stage right after that checkpoint (type documented in ``RuntimeCheckpoint``).
 The checks are evaluated by ``RuntimeMethodologyGuard`` called from the pipelines.
@@ -143,6 +146,37 @@ def eegnet_validation_class_imbalance(ctx: CheckContext) -> list[Finding]:
                 f"Validation class counts are {class_count_details}. Always predicting the most frequent class "
                 f"would give {majority_fraction:.1%} validation accuracy. "
                 "EEGNet uses accuracy to select the best epoch."
+            ),
+            location="split.validation",
+        )
+    ]
+
+
+@methodology_check("eegnet_validation_missing_training_classes", checkpoint=RuntimeCheckpoint.BEFORE_AUGMENTATION)
+def eegnet_validation_missing_training_classes(ctx: CheckContext) -> list[Finding]:
+    """Report training classes absent from the validation data EEGNet selects its best epoch on.
+
+    Validation data without complete integer labels are not reported.
+    """
+    model_configuration = ctx.config.model
+    if model_configuration.backend != "eegnet" or model_configuration.training.epochs <= 1:
+        return []
+
+    split = require_checkpoint_data(ctx, DatasetSplitDTO)
+    validation_class_counts = count_partition_classes(split.validation)
+    if len(validation_class_counts) == 0:
+        return []
+
+    training_class_counts = count_partition_classes(split.train)
+    missing_classes = training_class_counts.keys() - validation_class_counts.keys()
+    if len(missing_classes) == 0:
+        return []
+
+    return [
+        Finding(
+            detail=(
+                f"Validation data have no examples for training classes {sorted(missing_classes)}. "
+                "EEGNet selects the best epoch without measuring these classes."
             ),
             location="split.validation",
         )
@@ -348,6 +382,20 @@ def count_partition_classes(partition: EpochPreprocessedDTO | None) -> Counter[i
         class_labels, counts = np.unique(labels, return_counts=True)
         class_counts.update({int(label): int(count) for label, count in zip(class_labels, counts)})
     return class_counts
+
+
+def count_recording_epochs(recording: RecordingDTO) -> int | None:
+    """Number of epochs of a recording: its labels set by the splitters, otherwise the signal length.
+
+    Returns ``None`` when the recording has neither labels nor a known signal type.
+    """
+    if "labels" in recording.metadata:
+        return len(recording.metadata["labels"])
+    if isinstance(recording.data, np.ndarray):
+        return int(recording.data.shape[0])
+    if isinstance(recording.data, mne.BaseEpochs):
+        return len(recording.data)
+    return None
 
 
 def recording_labels(recording: RecordingDTO) -> np.ndarray | None:

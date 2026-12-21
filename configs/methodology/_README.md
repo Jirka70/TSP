@@ -35,7 +35,7 @@ new `rules_*.yaml` file, nothing else has to be registered.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `id` | yes | Unique id; prefix = category: `LEAK`, `SEL`, `GRP`, `PROT`, `STAT`, `ONL`, `MET`, `REP`, `EVAL`, `PRE` (preprocessing and its compatibility with the model) |
+| `id` | yes | Unique id; prefix = category: `LEAK`, `SEL`, `GRP`, `PROT`, `STAT`, `ONL`, `MET`, `REP`, `EVAL`, `PRE` (preprocessing and its compatibility with the model), `AUG` (augmentation) |
 | `title` | yes | Short name of the violation |
 | `description` | no | What is wrong when the rule fires (used as the finding text for `when` rules) |
 | `phase` | no | `static` (config, before the run; default) or `runtime` (data, during the run; requires `check`), see [Runtime rules](#runtime-rules) |
@@ -143,7 +143,8 @@ Use `check` instead of `when` when the logic is too complex for the condition DS
 
 1. Write a function `(ctx: CheckContext) -> list[Finding]` in a module of
    `src/validation/methodology/checks/` (`static_checks.py`, `preprocessing_checks.py`,
-   `training_run_checks.py`, `runtime_checks.py`; a new module must be imported in `checks/__init__.py`)
+   `training_run_checks.py`, `runtime_checks.py`, `split_runtime_checks.py`, `augmentation_runtime_checks.py`;
+   a new module must be imported in `checks/__init__.py`)
    and register it with `@methodology_check("<name>")`
    (runtime checks: `@methodology_check("<name>", checkpoint=RuntimeCheckpoint.<CHECKPOINT>)`).
 2. Reference it from a rule with `check: <name>` and optional `params: {...}`.
@@ -198,11 +199,15 @@ which checkpoint it is.
 |---|---|---|---|
 | `before_split` | splitting | `EpochPreprocessedDTO` (all epochs) | training, benchmark |
 | `before_augmentation` | augmentation | `DatasetSplitDTO` (train / validation / test, or folds) | training, benchmark |
+| `after_augmentation` | dataset export and training | `AugmentationOutcome` (the split before and after augmentation) | training, benchmark |
 | `before_evaluation` | evaluation | `TrainingEvaluationInputDTO`, `CrossValidationEvaluationInputDTO` or `ExperimentEvaluationInputDTO` | training, benchmark, experiment |
 
 Checkpoints are listed in `RuntimeCheckpoint` (`rule_model.py`). A new checkpoint = a new enum value,
 one `methodology_guard.check(...)` line in each pipeline that runs the stage, and a row in this table.
 Add a checkpoint only together with a rule that needs it.
+
+`after_augmentation` is the only checkpoint that does not receive the input of the next stage alone: its rules must
+compare the data before and after augmentation, so `AugmentationOutcome` (`augmentation_outcome.py`) carries both.
 
 ### How it runs
 
@@ -213,7 +218,8 @@ main.py
 pipeline.run()
   ... epoch preprocessing
   guard.check(BEFORE_SPLIT, epochs)          -> split
-  guard.check(BEFORE_AUGMENTATION, split)    -> augmentation, export, training
+  guard.check(BEFORE_AUGMENTATION, split)    -> augmentation
+  guard.check(AFTER_AUGMENTATION, outcome)   -> export, training
   guard.check(BEFORE_EVALUATION, eval_input) -> evaluation
 ```
 
@@ -243,6 +249,12 @@ are not possible yet.
 |---|---|---|---|
 | `PROT-102` | `before_split` | `enough_groups_in_data` | fewer subjects (cross-subject) or fewer sessions of a subject (cross-session) in the loaded data than the protocol needs |
 | `PROT-101` | `before_augmentation` | `groups_disjoint_for_protocol` | a subject (cross-subject), subject+session (cross-session) or dataset (cross-dataset) in both training data (train + validation) and test data, per split or per fold; within-session / within-subject are not checked |
+| `PROT-103` | `before_augmentation` | `split_has_required_partitions` | a partition the run uses has no epochs: train, test with a positive ratio, validation with a positive ratio for EEGNet (general split); train or test data of a fold |
+| `PROT-104` | `before_augmentation` | `split_ratios_match_config` | actual train / validation / test fractions of the general split differ from the configured ratios by more than `max_ratio_deviation` (default 0.02, the limit itself is allowed) |
+| `SEL-102` | `before_augmentation` | `eegnet_validation_missing_training_classes` | EEGNet validation data have no examples of a class present in train |
+| `AUG-103` | `before_augmentation` | `augmentation_noise_matches_signal_amplitude` | Gaussian noise std is above `max_noise_to_signal` (0.5) or below `min_noise_to_signal` (0.001) times the std of the train signal (per fold in a benchmark) |
+| `AUG-101` | `after_augmentation` | `augmentation_preserves_evaluation_data` | augmentation changed, added or removed validation / test data (fold test data): number of recordings or epochs, labels or signal values |
+| `AUG-102` | `after_augmentation` | `augmentation_preserves_training_class_counts` | training class counts after augmentation are not the counts before it multiplied by one common factor, or labels were lost |
 | `SEL-101` | `before_augmentation` | `eegnet_validation_class_imbalance` | one class accounts for at least 80% of validation windows by default when EEGNet selects a checkpoint across epochs |
 | `EVAL-102` | `before_augmentation` | `eegnet_test_missing_training_classes` | an EEGNet test partition with multiple classes omits classes represented in train |
 | `EVAL-101` | `before_evaluation` | `single_class_test_data` | test data (or a fold's test data) with only one class; unlabelled experiment data are skipped |
@@ -250,6 +262,12 @@ are not possible yet.
 `SEL-101` reports class counts and the majority-class accuracy baseline. Set the threshold with
 `params.min_majority_fraction` in `rules_runtime.yaml`. `EVAL-102` lists untested training class IDs.
 Both rules report findings at `info` for exploratory runs and `warn` for standard and publication runs.
+
+`PROT-104` uses the same severities. With small data the rounding of the general splitter alone can exceed the limit
+(24 epochs at 70/10/20 give 18/2/4 = 75/8.3/16.7 %). `PROT-103` and `PROT-104` skip partitions whose recordings have
+neither labels nor a NumPy / MNE signal, because their number of epochs is unknown. `AUG-102` derives the copy factor
+from the data, so it does not depend on the augmentation backend; training data without integer labels before
+augmentation are not checked. The thresholds of `PROT-104` and `AUG-103` are initial values, not validated limits.
 
 ### Writing a runtime check
 

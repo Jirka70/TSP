@@ -14,7 +14,7 @@ from src.types.dto.load.recording import RecordingDTO
 from src.types.dto.split.dataset_split_dto import DatasetSplitDTO, FoldDTO
 from src.validation.config_validator import ExperimentConfigValidator
 from src.validation.methodology.check_registry import get_check
-from src.validation.methodology.methodology_report import REPORT_FILE_NAMES
+from src.validation.methodology.methodology_report import REPORT_FILE_NAMES, MethodologyReport, RuleViolation
 from src.validation.methodology.methodology_validator import MethodologyValidator
 from src.validation.methodology.rule_loader import DEFAULT_RULES_PATH, RulesCatalogError, load_rules_catalog
 from src.validation.methodology.rule_model import RuleAction, RulePhase, RuntimeCheckpoint
@@ -80,6 +80,11 @@ def violations_at(
     return locations_by_rule
 
 
+def violations_of_rule(report: MethodologyReport, rule_id: str) -> list[RuleViolation]:
+    """Violations of one rule; the partial splits of these tests also trigger the split rules."""
+    return [violation for violation in report.violations if violation.rule.id == rule_id]
+
+
 def test_runtime_rules_are_bound_to_checkpoints() -> None:
     catalog = load_rules_catalog(DEFAULT_RULES_PATH)
     checkpoint_by_rule = {
@@ -91,6 +96,12 @@ def test_runtime_rules_are_bound_to_checkpoints() -> None:
     assert checkpoint_by_rule == {
         "PROT-102": RuntimeCheckpoint.BEFORE_SPLIT,
         "PROT-101": RuntimeCheckpoint.BEFORE_AUGMENTATION,
+        "PROT-103": RuntimeCheckpoint.BEFORE_AUGMENTATION,
+        "PROT-104": RuntimeCheckpoint.BEFORE_AUGMENTATION,
+        "SEL-102": RuntimeCheckpoint.BEFORE_AUGMENTATION,
+        "AUG-103": RuntimeCheckpoint.BEFORE_AUGMENTATION,
+        "AUG-101": RuntimeCheckpoint.AFTER_AUGMENTATION,
+        "AUG-102": RuntimeCheckpoint.AFTER_AUGMENTATION,
         "SEL-101": RuntimeCheckpoint.BEFORE_AUGMENTATION,
         "EVAL-101": RuntimeCheckpoint.BEFORE_EVALUATION,
         "EVAL-102": RuntimeCheckpoint.BEFORE_AUGMENTATION,
@@ -167,12 +178,11 @@ def test_eegnet_validation_majority_threshold(eegnet_config: ExperimentConfig, m
         eegnet_config, RuntimeCheckpoint.BEFORE_AUGMENTATION, DatasetSplitDTO(validation=validation)
     )
 
-    assert report.is_valid
+    selection_violations = violations_of_rule(report, "SEL-101")
     if majority_count == 79:
-        assert report.violations == []
+        assert selection_violations == []
         return
-    (violation,) = report.violations
-    assert violation.rule.id == "SEL-101"
+    (violation,) = selection_violations
     assert violation.action == RuleAction.WARN
     assert violation.location == "split.validation"
     assert f"0={majority_count}" in violation.detail
@@ -188,7 +198,7 @@ def test_eegnet_validation_threshold_can_be_changed_in_yaml(eegnet_config: Exper
     report = MethodologyValidator.from_file(rules_path).validate_runtime(
         eegnet_config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split
     )
-    assert [violation.rule.id for violation in report.violations] == ["SEL-101"]
+    assert len(violations_of_rule(report, "SEL-101")) == 1
 
 
 def test_eegnet_validation_imbalance_does_not_apply_to_a_single_epoch(tmp_path: Path) -> None:
@@ -199,12 +209,12 @@ def test_eegnet_validation_imbalance_does_not_apply_to_a_single_epoch(tmp_path: 
         overrides=["model.training.epochs=1"],
     )
     split = DatasetSplitDTO(validation=epochs(recording(1, labels=[0])))
-    assert violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split) == {}
+    assert "SEL-101" not in violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split)
 
 
 def test_eegnet_validation_imbalance_skips_incomplete_labels(eegnet_config: ExperimentConfig) -> None:
     split = DatasetSplitDTO(validation=epochs(recording(1, labels=[0]), recording(2)))
-    assert violations_at(eegnet_config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split) == {}
+    assert "SEL-101" not in violations_at(eegnet_config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split)
 
 
 @pytest.mark.parametrize("test_labels", [[3, 7], [3, 7, 9], [3], None])
@@ -219,12 +229,11 @@ def test_eegnet_reports_missing_classes_for_multiclass_test_data(
         eegnet_config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split
     )
 
-    assert report.is_valid
+    test_class_violations = violations_of_rule(report, "EVAL-102")
     if test_labels != [3, 7]:
-        assert report.violations == []
+        assert test_class_violations == []
         return
-    (violation,) = report.violations
-    assert violation.rule.id == "EVAL-102"
+    (violation,) = test_class_violations
     assert violation.action == RuleAction.WARN
     assert violation.location == "split.test"
     assert "training classes [9]" in violation.detail
@@ -237,7 +246,8 @@ def test_eegnet_rules_skip_sklearn_training(tmp_path: Path) -> None:
         validation=epochs(recording(2, labels=[3])),
         test=epochs(recording(3, labels=[3, 7])),
     )
-    assert violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split) == {}
+    violated_rule_ids = violations_at(config, RuntimeCheckpoint.BEFORE_AUGMENTATION, split).keys()
+    assert violated_rule_ids.isdisjoint({"SEL-101", "SEL-102", "EVAL-102"})
 
 
 def test_single_subject_in_loaded_data_is_reported_for_cross_subject(tmp_path: Path) -> None:
