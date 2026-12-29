@@ -53,6 +53,7 @@ class SklearnModelConfig(AStageConfig):
         "riemannian_mdm",
         "riemannian_lr",
         "riemannian_rf",
+        "riemannian_lgbm",
     ]
 
     parameters: dict[str, Any] = Field(default_factory=dict)

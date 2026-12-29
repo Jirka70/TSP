@@ -323,7 +323,7 @@ parameters:
   n_components: 4
 ```
 
-Other ML options: `riemannian_svm`, `riemannian_lda`, `riemannian_lr`, `riemannian_mdm`, `riemannian_rf`
+Other ML options: `riemannian_svm`, `riemannian_lda`, `riemannian_lr`, `riemannian_mdm`, `riemannian_rf`, `riemannian_lgbm` (LightGBM)
 
 ---
 

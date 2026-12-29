@@ -62,6 +62,17 @@ class RiemannianRfParameters(RiemannianBaseParameters):
     random_state: int | None = Field(default=None)
 
 
+class RiemannianLgbmParameters(RiemannianBaseParameters):
+    """Parameters for the Riemannian + LightGBM pipeline."""
+
+    n_estimators: int = Field(default=100, ge=1)
+    learning_rate: float = Field(default=0.1, gt=0.0, le=1.0)
+    num_leaves: int = Field(default=15, ge=2, le=131072)
+    # The library default (20) prevents every split on small EEG training sets.
+    min_child_samples: int = Field(default=5, ge=1)
+    random_state: int = Field(default=42)
+
+
 SKLEARN_MODEL_PARAMETER_MODELS: dict[str, type[SklearnModelParameters]] = {
     "csp_lda": CspLdaParameters,
     "riemannian_lda": RiemannianLdaParameters,
@@ -69,6 +80,7 @@ SKLEARN_MODEL_PARAMETER_MODELS: dict[str, type[SklearnModelParameters]] = {
     "riemannian_mdm": RiemannianMdmParameters,
     "riemannian_lr": RiemannianLrParameters,
     "riemannian_rf": RiemannianRfParameters,
+    "riemannian_lgbm": RiemannianLgbmParameters,
 }
 
 

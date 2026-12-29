@@ -37,7 +37,8 @@ class SklearnModelSerializer(IModelSerializer):
             "riemannian_svm",
             "riemannian_lr",
             "riemannian_rf",
-            "riemannian_mdm"
+            "riemannian_mdm",
+            "riemannian_lgbm",
         ]
         return model_name in supported_methods
 

@@ -1,0 +1,17 @@
+backend: "sklearn"           # Shared backend for every model exposed as a scikit-learn Pipeline
+
+# --- Model Configuration ---
+
+# Gradient boosted trees (LightGBM) applied to the vectorized tangent space features.
+
+model_name: "riemannian_lgbm" # Unique identifier for the Riemannian LightGBM pipeline
+fold_training: true          # Required for mode=benchmark; mode=training does not use it
+
+parameters:
+  estimator: "oas"           # Robust covariance estimation method
+  metric: "riemann"          # Manifold metric for feature extraction
+  n_estimators: 100          # Number of boosted trees
+  learning_rate: 0.1         # Contribution of each tree
+  num_leaves: 15             # Maximum number of leaves in a single tree
+  min_child_samples: 5       # Minimum training epochs in a leaf; too high for the data size means no learning
+  random_state: 42           # Seed for reproducible training

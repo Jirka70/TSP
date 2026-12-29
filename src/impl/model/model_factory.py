@@ -99,6 +99,24 @@ class ModelFactory:
                 ))
             ])
 
+        if method_id == "riemannian_lgbm":
+            from lightgbm import LGBMClassifier
+            return Pipeline([
+                ("cov", Covariances(estimator=params.get("estimator", "oas"))),
+                ("ts", TangentSpace(metric=params.get("metric", "riemann"))),
+                ("lgbm", LGBMClassifier(
+                    n_estimators=params.get("n_estimators", 100),
+                    learning_rate=params.get("learning_rate", 0.1),
+                    num_leaves=params.get("num_leaves", 15),
+                    min_child_samples=params.get("min_child_samples", 5),
+                    random_state=params.get("random_state", 42),
+                    # Repeated runs must give the same trees regardless of threading.
+                    deterministic=True,
+                    force_row_wise=True,
+                    verbosity=-1,
+                ))
+            ])
+
         # Deep learning - EEGNet and Braindecode with Skorch wrapper
 
         #if method_id == "eegnet":

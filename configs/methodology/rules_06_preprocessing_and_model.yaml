@@ -56,7 +56,7 @@ rules:
     certainty: proven
     when:
       all:
-        - { path: model.model_name, in: [ riemannian_lda, riemannian_svm, riemannian_mdm, riemannian_lr, riemannian_rf ] }
+        - { path: model.model_name, in: [ riemannian_lda, riemannian_svm, riemannian_mdm, riemannian_lr, riemannian_rf, riemannian_lgbm ] }
         - { path: model.parameters.estimator, in: [ scm, cov, corr, mcd, hub, stu, tyl ] }
         - { path: raw_preprocessing.re_referencing.enabled, eq: true }
     impact: Tangent-space features are dominated by numerical noise, or the fit fails.
@@ -68,7 +68,7 @@ rules:
     certainty: suspected
     when:
       all:
-        - { path: model.model_name, in: [ riemannian_lda, riemannian_svm, riemannian_mdm, riemannian_lr, riemannian_rf ] }
+        - { path: model.model_name, in: [ riemannian_lda, riemannian_svm, riemannian_mdm, riemannian_lr, riemannian_rf, riemannian_lgbm ] }
         - { path: model.parameters.estimator, in: [ scm, cov, corr, mcd, hub, stu, tyl ] }
         - any:
             - { path: epoch_preprocessing.ica.enabled, eq: true }
@@ -85,7 +85,7 @@ rules:
     pipeline_modes: [ training, benchmark ]
     when:
       all:
-        - { path: model.model_name, in: [ riemannian_lda, riemannian_svm, riemannian_mdm, riemannian_lr, riemannian_rf ] }
+        - { path: model.model_name, in: [ riemannian_lda, riemannian_svm, riemannian_mdm, riemannian_lr, riemannian_rf, riemannian_lgbm ] }
         - { path: model.parameters.estimator, in: [ scm, cov, corr, mcd, hub, stu, tyl ] }
         - { path: augmentation.channel_dropout.prob, gt: 0.0 }
     impact: Covariances of augmented epochs are singular; the fit fails or tangent-space features are dominated by numerical noise.

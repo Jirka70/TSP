@@ -1,0 +1,8 @@
+# @package _global_
+
+defaults:
+  - training_ml
+  - override /model: machine_learning/riemannian_lgbm
+  - _self_
+
+output_dir: ./outputs/smoke-synthetic-ml-lightgbm
