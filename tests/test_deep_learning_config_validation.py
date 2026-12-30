@@ -108,7 +108,7 @@ def test_final_eegnet_smoke_configuration_uses_direct_splits(source_name: str) -
     ("config_name", "overrides", "rule_id"),
     [
         ("test/methodology/B_selection_on_test", [], "PROT-004"),
-        ("test/methodology/B_selection_on_test", ["mode=training"], "PROT-004"),
+        ("test/methodology/B_selection_on_test", ["mode=training"], "PROT-006"),
         ("test/smoke/synthetic/training_dl_final_only", ["split.enabled=false"], "PROT-004"),
         (
             "test/smoke/synthetic/training_dl_final_only",
@@ -134,6 +134,15 @@ def test_final_eegnet_smoke_configuration_uses_direct_splits(source_name: str) -
         ("test/smoke/synthetic/training_ml", ["final_trainer.backend=eegnet"], "PROT-003"),
         ("test/smoke/synthetic/training_dl_final_only", ["save_artifacts.backend=experiment"], "PROT-005"),
         ("test/smoke/synthetic/training_ml", ["mode=experiment"], "PROT-005"),
+        ("test/smoke/synthetic/training_ml", ["split=cross_validation/moabb_within_session"], "PROT-006"),
+        ("test/smoke/synthetic/training_ml", ["mode=benchmark", "evaluation=cross_validation"], "PROT-006"),
+        ("test/smoke/synthetic/training_ml", ["evaluation=cross_validation"], "PROT-007"),
+        ("test/methodology/F_correct_cross_session", ["evaluation=training"], "PROT-007"),
+        (
+            "test/smoke/synthetic/training_ml",
+            ["mode=experiment", "save_artifacts.backend=experiment", "evaluation=training"],
+            "PROT-007",
+        ),
     ],
 )
 def test_pipeline_methodology_rules_reject_incompatible_settings(
@@ -158,7 +167,10 @@ def test_pipeline_methodology_rules_reject_incompatible_settings(
     [
         ("test/smoke/synthetic/training_dl_final_only", []),
         ("test/smoke/synthetic/training_ml", []),
-        ("test/smoke/synthetic/training_ml", ["mode=experiment", "save_artifacts.backend=experiment"]),
+        (
+            "test/smoke/synthetic/training_ml",
+            ["mode=experiment", "save_artifacts.backend=experiment", "evaluation=experiment"],
+        ),
         ("test/methodology/F_correct_cross_session", ["save_artifacts.backend=experiment"]),
     ],
 )
@@ -168,4 +180,6 @@ def test_pipeline_methodology_rules_accept_compatible_settings(config_name: str,
     configuration = ExperimentConfig.model_validate(raw_configuration)
     report = MethodologyValidator.from_file().validate(configuration)
 
-    assert {"PROT-003", "PROT-004", "PROT-005"}.isdisjoint(violation.rule.id for violation in report.violations)
+    assert {"PROT-003", "PROT-004", "PROT-005", "PROT-006", "PROT-007"}.isdisjoint(
+        violation.rule.id for violation in report.violations
+    )

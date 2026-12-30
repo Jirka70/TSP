@@ -18,7 +18,7 @@ rules:
 
   - id: PROT-004
     title: EEGNet requires explicit train and validation sets
-    description: EEGNet supports final training with an enabled general splitter and ratios that can produce train and validation sets.
+    description: EEGNet supports only the training pipeline; with the general splitter, splitting must be enabled and its ratios must produce train and validation sets. A splitter producing folds is rejected by PROT-006.
     certainty: proven
     pipeline_modes: [ training, benchmark ]
     when:
@@ -26,13 +26,31 @@ rules:
         - { path: model.backend, eq: eegnet }
         - any:
             - { path: mode, eq: benchmark }
-            - { path: split.backend, ne: general }
             - { path: split.enabled, eq: false }
             - { path: split.ratios.train, eq: 0.0 }
             - { path: split.ratios.validation, in: [ 0.0, 1.0 ] }
             - { path: split.ratios.test, eq: 1.0 }
     severity: { exploratory: error, standard: error, publication: error }
-    remediation: Use training mode with the enabled general splitter and reserve data for both train and validation.
+    remediation: Use training mode with a train / validation / test splitter (e.g. the enabled general splitter) and reserve data for both train and validation.
+
+  - id: PROT-006
+    title: Splitter is incompatible with the pipeline mode
+    description: The training pipeline needs train / validation / test partitions and the benchmark pipeline needs cross-validation folds; the splitter declares which of them it produces.
+    certainty: proven
+    pipeline_modes: [ training, benchmark ]
+    check: split_layout_matches_pipeline_mode
+    severity: { exploratory: error, standard: error, publication: error }
+    impact: The run fails after data loading and preprocessing because the pipeline receives no train data (training) or no folds (benchmark).
+    remediation: Use split=training/general for mode=training and a split from split=cross_validation/... for mode=benchmark.
+
+  - id: PROT-007
+    title: Evaluator is incompatible with the pipeline mode
+    description: Each pipeline passes its own evaluation input (a single model with test data, cross-validation folds, or experiment data); the evaluator declares which of them it reads.
+    certainty: proven
+    check: evaluation_input_matches_pipeline_mode
+    severity: { exploratory: error, standard: error, publication: error }
+    impact: The run fails at the evaluation stage, after the model was trained (training, benchmark) or loaded (experiment).
+    remediation: Use evaluation=training for mode=training, evaluation=cross_validation for mode=benchmark and evaluation=experiment for mode=experiment.
 
   - id: PROT-005
     title: Artifact saver is incompatible with the pipeline mode

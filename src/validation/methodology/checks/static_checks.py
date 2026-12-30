@@ -7,8 +7,78 @@ rule is satisfied.
 
 from __future__ import annotations
 
+from src.types.dto.config.evaluation_config import EvaluationInput
+from src.types.dto.config.experiment_config import Mode
 from src.types.dto.config.protocol_config import EvaluationScheme, Usage
+from src.types.dto.config.split_config import SplitLayout
 from src.validation.methodology.check_registry import CheckContext, Finding, methodology_check
+
+SPLIT_LAYOUT_BY_MODE: dict[Mode, SplitLayout] = {
+    Mode.TRAINING: SplitLayout.TRAIN_VALIDATION_TEST,
+    Mode.BENCHMARK: SplitLayout.FOLDS,
+}
+"""Partitions the pipeline of each mode consumes; the experiment pipeline does not split data."""
+
+EVALUATION_INPUT_BY_MODE: dict[Mode, EvaluationInput] = {
+    Mode.TRAINING: EvaluationInput.SINGLE_MODEL_TEST,
+    Mode.BENCHMARK: EvaluationInput.CROSS_VALIDATION_FOLDS,
+    Mode.EXPERIMENT: EvaluationInput.EXPERIMENT_DATA,
+}
+"""Evaluation input the pipeline of each mode passes to its evaluator."""
+
+
+@methodology_check("split_layout_matches_pipeline_mode")
+def split_layout_matches_pipeline_mode(ctx: CheckContext) -> list[Finding]:
+    """The splitter must produce the partitions the pipeline of the configured mode consumes.
+
+    The training pipeline needs train / validation / test partitions, the benchmark pipeline needs folds.
+    The splitter's layout is declared by its config class (``partition_layout``), so a new splitter
+    needs no change of this check or of the rule.
+    """
+    mode = Mode(ctx.config.mode)
+    required_layout = SPLIT_LAYOUT_BY_MODE.get(mode)
+    if required_layout is None:
+        return []
+
+    split_configuration = ctx.config.split
+    if split_configuration.partition_layout == required_layout:
+        return []
+
+    return [
+        Finding(
+            detail=(
+                f"The '{mode.value}' pipeline needs a splitter producing '{required_layout.value}', but split "
+                f"'{split_configuration.backend}' produces '{split_configuration.partition_layout.value}'. "
+                "The run would stop after loading and preprocessing the data."
+            ),
+            location="split.backend",
+        )
+    ]
+
+
+@methodology_check("evaluation_input_matches_pipeline_mode")
+def evaluation_input_matches_pipeline_mode(ctx: CheckContext) -> list[Finding]:
+    """The evaluator must read the evaluation input the pipeline of the configured mode passes.
+
+    The evaluator's input is declared by its config class (``evaluated_input``), so a new evaluator
+    needs no change of this check or of the rule.
+    """
+    mode = Mode(ctx.config.mode)
+    required_input = EVALUATION_INPUT_BY_MODE[mode]
+    evaluation_configuration = ctx.config.evaluation
+    if evaluation_configuration.evaluated_input == required_input:
+        return []
+
+    return [
+        Finding(
+            detail=(
+                f"The '{mode.value}' pipeline passes '{required_input.value}' to the evaluator, but evaluation "
+                f"'{evaluation_configuration.backend}' reads '{evaluation_configuration.evaluated_input.value}'. "
+                "The run would fail at the evaluation stage, after training or loading the model."
+            ),
+            location="evaluation.backend",
+        )
+    ]
 
 
 @methodology_check("split_matches_protocol")

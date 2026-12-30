@@ -14,9 +14,16 @@ These files are **not** a Hydra config group: they are loaded directly and are n
 overridden per experiment. Strictness is chosen per experiment via `protocol.rigor`
 (`exploratory | standard | publication`).
 
-Pipeline compatibility rules `PROT-003` through `PROT-005` check the model and final trainer,
-the EEGNet split and mode, and the artifact saver and mode. They block the run at every enabled
-rigor level. `protocol.rigor: none` skips these rules along with the rest of the catalog.
+Pipeline compatibility rules `PROT-003` through `PROT-007` check the model and final trainer,
+the EEGNet split and mode, the artifact saver and mode, the splitter and mode, and the evaluator and mode.
+They block the run at every enabled rigor level. `protocol.rigor: none` skips these rules along with the rest of the catalog.
+
+`PROT-006` does not list split backends. Every split config class declares the partitions it produces in
+`partition_layout` (`SplitLayout` in `split_config.py`): `train_validation_test` for the training pipeline,
+`folds` for the benchmark pipeline. A new splitter declares its layout there and needs no change of the rules;
+a test checks that every member of `SplitConfig` declares one. `PROT-007` works the same way for evaluators: every
+evaluation config class declares the input it reads in `evaluated_input` (`EvaluationInput` in
+`evaluation_config.py`), and the rule compares it with the input the pipeline of the mode passes.
 
 ## Folder layout
 

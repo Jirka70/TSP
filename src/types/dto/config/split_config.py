@@ -1,10 +1,25 @@
 """Configuration DTOs for data splitting strategies."""
 
-from typing import Any, Literal, Union
+from enum import Enum
+from typing import Any, ClassVar, Literal, Union
 
 from pydantic import BaseModel, Field, model_validator
 
 from src.types.dto.config.astageconfig import AStageConfig
+
+
+class SplitLayout(str, Enum):
+    """Partitions a splitter produces. Every split config class declares its layout in ``partition_layout``.
+
+    The methodology rule ``PROT-006`` compares it with the layout the pipeline of the configured mode consumes,
+    so a new splitter only declares its layout here and needs no change of the rules.
+    """
+
+    TRAIN_VALIDATION_TEST = "train_validation_test"
+    """Explicit ``train``, ``validation`` and ``test`` partitions (``DatasetSplitDTO.folds`` is ``None``)."""
+
+    FOLDS = "folds"
+    """Cross-validation folds, each with its own train and test data (``DatasetSplitDTO.folds``)."""
 
 
 class SplitRatiosConfig(BaseModel):
@@ -33,6 +48,8 @@ class SplitGeneralConfig(AStageConfig):
         shuffle: Whether to shuffle data before splitting.
         random_seed: Seed for the random number generator to ensure reproducibility.
     """
+
+    partition_layout: ClassVar[SplitLayout] = SplitLayout.TRAIN_VALIDATION_TEST
 
     backend: Literal["general"]
     enabled: bool
@@ -163,6 +180,8 @@ class MoabbSplitConfig(AStageConfig):
     partition (used by FoldEvaluator in the benchmark pipeline, or for fold-level
     metrics in the training pipeline).
     """
+
+    partition_layout: ClassVar[SplitLayout] = SplitLayout.FOLDS
 
 
 class SplitMoabbWithinSessionConfig(MoabbSplitConfig):
